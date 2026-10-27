@@ -719,6 +719,41 @@ namespace orv
                 g.drawText (juce::String ((int) db), (int) r.getX() - 24, (int) yDb (db) - 6, 20, 12, juce::Justification::right);
             }
 
+            // espectro en vivo de la voz (después del EQ), con compensación de pendiente para que se vea parejo
+            updateSpectrum();
+            {
+                constexpr int N = 2048;
+                const double sr0 = proc.getSampleRate() > 0.0 ? proc.getSampleRate() : 48000.0;
+                juce::Path sp;
+                sp.startNewSubPath (r.getX(), r.getBottom());
+                for (int px = 0; px <= (int) r.getWidth(); px += 2)
+                {
+                    const float b0 = fOfX (r.getX() + (float) px - 1.0f) * (float) N / (float) sr0;
+                    const float b1 = fOfX (r.getX() + (float) px + 1.0f) * (float) N / (float) sr0;
+                    float v = -100.0f;
+                    if (b1 - b0 < 1.0f)
+                    {
+                        const float bc = 0.5f * (b0 + b1);
+                        const int i0 = juce::jlimit (1, N / 2 - 2, (int) bc);
+                        const float fr = juce::jlimit (0.0f, 1.0f, bc - (float) i0);
+                        v = spec[i0] * (1.0f - fr) + spec[i0 + 1] * fr;
+                    }
+                    else
+                        for (int k = juce::jmax (1, (int) b0); k <= juce::jmin (N / 2 - 1, (int) b1); ++k)
+                            v = juce::jmax (v, spec[k]);
+                    const float y = juce::jmap (juce::jlimit (-90.0f, -20.0f, v), -90.0f, -20.0f, r.getBottom(), r.getY());
+                    sp.lineTo (r.getX() + (float) px, y);
+                }
+                juce::Path spLine (sp);
+                sp.lineTo (r.getRight(), r.getBottom());
+                sp.closeSubPath();
+                g.setColour (juce::Colour (0xff9fb4c4).withAlpha (0.20f));
+                g.fillPath (sp);
+                spLine.lineTo (r.getRight(), r.getBottom());
+                g.setColour (juce::Colour (0xffb9cada).withAlpha (0.45f));
+                g.strokePath (spLine, juce::PathStrokeType (1.2f));
+            }
+
             // curva total del EQ (calculada con los mismos filtros del procesador)
             using C = juce::dsp::IIR::Coefficients<float>;
             const double sr = proc.getSampleRate() > 0.0 ? proc.getSampleRate() : 48000.0;
@@ -820,13 +855,16 @@ namespace orv
             if (e.mods.isPopupMenu())   // clic derecho mantenido: SOLO de ese punto; al soltar se apaga
             {
                 const int i = hitTest (e.position);
-                dragging = -1;
+                dragging = i;
                 if (i >= 0)
                 {
                     selected = i;
                     if (onSelect) onSelect (i);
-                    proc.eqSolo = i;      // SOLO mientras se mantiene apretado el clic derecho
+                    proc.eqSolo = i;      // SOLO mientras se mantiene apretado el clic derecho (y se puede arrastrar)
                     soloHeld = true;
+                    const auto n = node (i);
+                    beginGesture (n.freq);
+                    if (n.gain) beginGesture (n.gain);
                     repaint();
                 }
                 return;
@@ -851,7 +889,7 @@ namespace orv
 
         void mouseUp (const juce::MouseEvent&) override
         {
-            if (soloHeld) { soloHeld = false; proc.eqSolo = -1; repaint(); return; }
+            if (soloHeld) { soloHeld = false; proc.eqSolo = -1; }
             if (dragging >= 0)
             {
                 const auto n = node (dragging);
@@ -885,6 +923,38 @@ namespace orv
         }
 
     private:
+        void updateSpectrum()
+        {
+            constexpr int N = 2048;
+            if (! winInit)
+            {
+                for (int i = 0; i < N; ++i)
+                    winTab[i] = 0.5f - 0.5f * std::cos (juce::MathConstants<float>::twoPi * (float) i / (float) (N - 1));
+                for (auto& v : spec) v = -100.0f;
+                winInit = true;
+            }
+            const uint32_t wp = proc.spectrumWrite.load (std::memory_order_acquire);
+            if (wp < (uint32_t) N) return;
+            for (int i = 0; i < N; ++i)
+                fftBuf[i] = proc.spectrumFifo[(wp - (uint32_t) N + (uint32_t) i) & 4095u] * winTab[i];
+            for (int i = N; i < 2 * N; ++i) fftBuf[i] = 0.0f;
+            fft.performFrequencyOnlyForwardTransform (fftBuf);
+            const double sr0 = proc.getSampleRate() > 0.0 ? proc.getSampleRate() : 48000.0;
+            for (int k = 1; k < N / 2; ++k)
+            {
+                float db = juce::Decibels::gainToDecibels (fftBuf[k] / 512.0f, -100.0f);
+                const float f = (float) ((double) k * sr0 / (double) N);
+                db += 4.5f * std::log2 (juce::jmax (f, 20.0f) / 1000.0f);
+                spec[k] += (db - spec[k]) * (db > spec[k] ? 0.55f : 0.10f);
+            }
+        }
+
+        juce::dsp::FFT fft { 11 };
+        float fftBuf[4096] = {};
+        float winTab[2048] = {};
+        float spec[1024] = {};
+        bool winInit = false;
+
         juce::Rectangle<float> plot() const { return getLocalBounds().toFloat().reduced (32.0f, 26.0f).withTrimmedTop (4.0f); }
         float xF (float f) const { const auto r = plot(); return r.getX() + r.getWidth() * std::log10 (f / 20.0f) / 3.0f; }
         float fOfX (float x) const { const auto r = plot(); return 20.0f * std::pow (10.0f, 3.0f * juce::jlimit (0.0f, 1.0f, (x - r.getX()) / r.getWidth())); }

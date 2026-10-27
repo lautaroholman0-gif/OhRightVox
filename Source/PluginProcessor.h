@@ -1,4 +1,6 @@
 #pragma once
+#include <array>
+#include <atomic>
 #include <JuceHeader.h>
 
 // Filtros compartidos entre el procesador y los gráficos (así lo que se dibuja es lo que suena)
@@ -75,7 +77,9 @@ public:
 
     // Escucha solo la banda del de-esser (no se guarda en presets ni en el proyecto)
     std::atomic<bool> deessListen { false };
-    std::atomic<int> eqSolo { -1 };       // punto del EQ en SOLO (-1 = ninguno)
+    std::atomic<int> eqSolo { -1 };
+    std::array<float, 4096> spectrumFifo {};          // últimas muestras (después del EQ) para dibujar el espectro
+    std::atomic<uint32_t> spectrumWrite { 0 };       // punto del EQ en SOLO (-1 = ninguno)
 
     juce::AudioProcessorValueTreeState parameters;
 

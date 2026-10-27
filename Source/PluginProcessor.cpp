@@ -370,6 +370,7 @@ void OhRightVoxAudioProcessor::processBlock(juce::AudioBuffer<float>& buffer, ju
     const float kFast = 1.0f - std::exp(-1.0f / (0.02f * sr));   // suavizado de MIX y FEEDBACK (20 ms)
     const float kTime = 1.0f - std::exp(-1.0f / (0.08f * sr));   // suavizado del tiempo (80 ms)
 
+    uint32_t specW = spectrumWrite.load(std::memory_order_relaxed);
     float* data[2] = { buffer.getWritePointer(0), numCh > 1 ? buffer.getWritePointer(1) : nullptr };
     float maxGr1176 = 0.0f, maxGrLA = 0.0f, maxGrDeess = 0.0f;
     float inPk[2] = { 0.0f, 0.0f };
@@ -415,6 +416,8 @@ void OhRightVoxAudioProcessor::processBlock(juce::AudioBuffer<float>& buffer, ju
             x = pres[c].processSample(x);
             s[c] = x;
         }
+        spectrumFifo[specW & 4095u] = numCh > 1 ? 0.5f * (s[0] + s[1]) : s[0];
+        ++specW;
 
         if (deessOn)
         {
@@ -748,6 +751,8 @@ void OhRightVoxAudioProcessor::processBlock(juce::AudioBuffer<float>& buffer, ju
             }
         }
     }
+
+    spectrumWrite.store(specW, std::memory_order_release);
 
     buffer.applyGain(juce::Decibels::decibelsToGain(P("output")));
 
