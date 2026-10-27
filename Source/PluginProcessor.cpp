@@ -48,6 +48,12 @@ juce::AudioProcessorValueTreeState::ParameterLayout OhRightVoxAudioProcessor::cr
     layout.add(std::make_unique<APF>("eqHighFreq", "High Freq", logRange(2000.0f, 18000.0f), 10000.0f));
     layout.add(std::make_unique<APF>("eqHighGain", "High Gain", juce::NormalisableRange<float>(-12.0f, 12.0f, 0.1f), 0.0f));
     layout.add(std::make_unique<APF>("eqHighQ", "High Q", logRange(0.3f, 1.5f), 0.7071f));
+    layout.add(std::make_unique<APF>("eqLoMidFreq", "Lo-Mid Freq", logRange(60.0f, 1000.0f), 250.0f));
+    layout.add(std::make_unique<APF>("eqLoMidGain", "Lo-Mid Gain", juce::NormalisableRange<float>(-12.0f, 12.0f, 0.1f), 0.0f));
+    layout.add(std::make_unique<APF>("eqLoMidQ", "Lo-Mid Q", logRange(0.3f, 10.0f), 1.0f));
+    layout.add(std::make_unique<APF>("eqPresFreq", "Presence Freq", logRange(1500.0f, 16000.0f), 6000.0f));
+    layout.add(std::make_unique<APF>("eqPresGain", "Presence Gain", juce::NormalisableRange<float>(-12.0f, 12.0f, 0.1f), 0.0f));
+    layout.add(std::make_unique<APF>("eqPresQ", "Presence Q", logRange(0.3f, 10.0f), 1.0f));
 
     // de-esser (antes del compresor rápido)
     layout.add(std::make_unique<APB>("deessOn", "De-esser On", true));
@@ -127,7 +133,7 @@ void OhRightVoxAudioProcessor::prepareToPlay(double sampleRate, int samplesPerBl
     reverb.reset();
     for (int c = 0; c < 2; ++c)
     {
-        hpf[c].reset(); low[c].reset(); mid[c].reset(); hiMid[c].reset(); high[c].reset();
+        hpf[c].reset(); low[c].reset(); mid[c].reset(); hiMid[c].reset(); high[c].reset(); loMid[c].reset(); pres[c].reset();
     }
     for (auto& v : eqCache) v = -1.0e9f;   // fuerza a recalcular los filtros
     state1176 = stateLA = 0.0f;
@@ -149,6 +155,7 @@ void OhRightVoxAudioProcessor::prepareToPlay(double sampleRate, int samplesPerBl
     for (int c = 0; c < 2; ++c) { wetHp[c].reset(); wetLp[c].reset(); }
     for (auto& b : delayBuf) b.assign((size_t) delaySize, 0.0f);
     delayWrite = 0; fbLp[0] = fbLp[1] = 0.0f; lfoPhase = 0.0f;
+    dTimeSm = -1.0f; dWetSm = 0.0f; dNormSm = 1.0f; dFbSm = 0.0f;
     for (auto& e : dEq) for (auto& v : e) v = 0.0f;
     for (int c = 0; c < 2; ++c) { revLo[c].reset(); revHi[c].reset(); }
 }
@@ -163,13 +170,13 @@ bool OhRightVoxAudioProcessor::isBusesLayoutSupported(const BusesLayout& layouts
                          || out == juce::AudioChannelSet::stereo());
 }
 
-void OhRightVoxAudioProcessor::updateEq(const float (&v)[13])
+void OhRightVoxAudioProcessor::updateEq(const float (&v)[19])
 {
     bool changed = false;
-    for (int i = 0; i < 13; ++i)
+    for (int i = 0; i < 19; ++i)
         if (std::abs(v[i] - eqCache[i]) > 1.0e-6f) changed = true;
     if (! changed) return;
-    for (int i = 0; i < 13; ++i) eqCache[i] = v[i];
+    for (int i = 0; i < 19; ++i) eqCache[i] = v[i];
 
     using C = juce::dsp::IIR::Coefficients<float>;
     const double sr = currentSampleRate;
@@ -179,11 +186,14 @@ void OhRightVoxAudioProcessor::updateEq(const float (&v)[13])
     auto cMid  = C::makePeakFilter(sr, v[4], v[6], g(v[5]));
     auto cHiM  = C::makePeakFilter(sr, v[7], v[9], g(v[8]));
     auto cHigh = C::makeHighShelf(sr, v[10], v[12], g(v[11]));
+    auto cLoM  = C::makePeakFilter(sr, v[13], v[15], g(v[14]));
+    auto cPres = C::makePeakFilter(sr, juce::jmin(v[16], (float) (0.45 * sr)), v[18], g(v[17]));
     for (int c = 0; c < 2; ++c)
     {
         *hpf[c].coefficients = *cHpf;   *low[c].coefficients = *cLow;
         *mid[c].coefficients = *cMid;   *hiMid[c].coefficients = *cHiM;
         *high[c].coefficients = *cHigh;
+        *loMid[c].coefficients = *cLoM; *pres[c].coefficients = *cPres;
     }
 }
 
@@ -232,11 +242,13 @@ void OhRightVoxAudioProcessor::processBlock(juce::AudioBuffer<float>& buffer, ju
 
     // EQ
     const bool hpfOn = P("hpfOn") > 0.5f;
-    const float eqv[13] = { P("hpfFreq"),
+    const float eqv[19] = { P("hpfFreq"),
                             P("eqLowFreq"), P("eqLowGain"), P("eqLowQ"),
                             P("eqMidFreq"), P("eqMidGain"), P("eqMidQ"),
                             P("eqHiMidFreq"), P("eqHiMidGain"), P("eqHiMidQ"),
-                            P("eqHighFreq"), P("eqHighGain"), P("eqHighQ") };
+                            P("eqHighFreq"), P("eqHighGain"), P("eqHighQ"),
+                            P("eqLoMidFreq"), P("eqLoMidGain"), P("eqLoMidQ"),
+                            P("eqPresFreq"), P("eqPresGain"), P("eqPresQ") };
     updateEq(eqv);
 
     // de-esser: solo reduce la banda de las eses, el resto de la voz queda intacto
@@ -329,6 +341,8 @@ void OhRightVoxAudioProcessor::processBlock(juce::AudioBuffer<float>& buffer, ju
     const float lpCutoff = dType == 0 ? 3200.0f : 5000.0f;
     const float lpA = std::exp(-twoPi * lpCutoff / sr);
     const float lfoInc = twoPi * 0.7f / sr;
+    const float kFast = 1.0f - std::exp(-1.0f / (0.02f * sr));   // suavizado de MIX y FEEDBACK (20 ms)
+    const float kTime = 1.0f - std::exp(-1.0f / (0.08f * sr));   // suavizado del tiempo (80 ms)
 
     float* data[2] = { buffer.getWritePointer(0), numCh > 1 ? buffer.getWritePointer(1) : nullptr };
     float maxGr1176 = 0.0f, maxGrLA = 0.0f, maxGrDeess = 0.0f;
@@ -369,6 +383,8 @@ void OhRightVoxAudioProcessor::processBlock(juce::AudioBuffer<float>& buffer, ju
             x = mid[c].processSample(x);
             x = hiMid[c].processSample(x);
             x = high[c].processSample(x);
+            x = loMid[c].processSample(x);
+            x = pres[c].processSample(x);
             s[c] = x;
         }
 
@@ -547,6 +563,8 @@ void OhRightVoxAudioProcessor::processBlock(juce::AudioBuffer<float>& buffer, ju
         if (! delayActive)
         {
             for (int c = 0; c < numCh; ++c) { delayBuf[c][(size_t) delayWrite] = 0.0f; fbLp[c] = 0.0f; }
+            dWetSm = 0.0f; dNormSm = 1.0f; dFbSm = 0.0f;
+            for (auto& e : dEq) for (auto& v : e) v = 0.0f;
             if (++delayWrite >= delaySize) delayWrite = 0;
         }
         else
@@ -554,7 +572,12 @@ void OhRightVoxAudioProcessor::processBlock(juce::AudioBuffer<float>& buffer, ju
             const float wow = dType == 0 ? std::sin(lfoPhase) * 0.0007f * sr : 0.0f;   // tape: oscilación leve
             lfoPhase += lfoInc;
             if (lfoPhase > twoPi) lfoPhase -= twoPi;
-            const float ds = juce::jlimit(1.0f, (float) (delaySize - 3), delaySamples + wow);
+            if (dTimeSm < 0.0f) { dTimeSm = delaySamples; dWetSm = dWet; dNormSm = dNorm; dFbSm = dFb; }
+            dTimeSm += kTime * (delaySamples - dTimeSm);
+            dWetSm += kFast * (dWet - dWetSm);
+            dNormSm += kFast * (dNorm - dNormSm);
+            dFbSm += kFast * (dFb - dFbSm);
+            const float ds = juce::jlimit(1.0f, (float) (delaySize - 3), dTimeSm + wow);
             float rp = (float) delayWrite - ds;
             if (rp < 0.0f) rp += (float) delaySize;
             const int i0 = (int) rp;
@@ -585,18 +608,21 @@ void OhRightVoxAudioProcessor::processBlock(juce::AudioBuffer<float>& buffer, ju
                     f = fbLp[c];
                 }
                 if (dType == 1) f = std::tanh(f * 1.4f) / 1.4f;
-                fb[c] = f * dFb;
+                fb[c] = f * dFbSm;
             }
+            // lo que entra al delay se limita suavemente y se protege de valores inválidos:
+            // evita que repeticiones acumuladas (feedback alto) distorsionen o exploten
+            auto guard = [](float v) { return std::isfinite(v) ? std::tanh(v * 0.5f) * 2.0f : 0.0f; };
             if (dType == 3 && numCh > 1)   // ping-pong: rebota de izquierda a derecha
             {
-                delayBuf[0][(size_t) delayWrite] = 0.5f * (s[0] + s[1]) + fb[1];
-                delayBuf[1][(size_t) delayWrite] = fb[0];
+                delayBuf[0][(size_t) delayWrite] = guard(0.5f * (s[0] + s[1]) + fb[1]);
+                delayBuf[1][(size_t) delayWrite] = guard(fb[0]);
             }
             else
                 for (int c = 0; c < numCh; ++c)
-                    delayBuf[c][(size_t) delayWrite] = s[c] + fb[c];
+                    delayBuf[c][(size_t) delayWrite] = guard(s[c] + fb[c]);
 
-            for (int c = 0; c < numCh; ++c) s[c] = (s[c] + d[c] * dWet) * dNorm;
+            for (int c = 0; c < numCh; ++c) s[c] = (s[c] + d[c] * dWetSm) * dNormSm;
             if (++delayWrite >= delaySize) delayWrite = 0;
         }
 

@@ -675,7 +675,7 @@ namespace orv
     };
 
     //--------------------------------------------------------------------------
-    // EQ de 5 puntos: se arrastran directamente en el gráfico; el punto elegido se afina con las perillas
+    // EQ de 7 puntos: se arrastran directamente en el gráfico; el punto elegido se afina con las perillas
     class EqGraph : public GraphBase
     {
     public:
@@ -683,12 +683,14 @@ namespace orv
 
         static const NodeDef& node (int i)
         {
-            static const NodeDef defs[5] = {
+            static const NodeDef defs[7] = {
                 { "hpfFreq",     nullptr,       nullptr,      "LOW CUT", col::text },
                 { "eqLowFreq",   "eqLowGain",   "eqLowQ",     "LOW",     col::teal },
                 { "eqMidFreq",   "eqMidGain",   "eqMidQ",     "MID",     col::amber },
                 { "eqHiMidFreq", "eqHiMidGain", "eqHiMidQ",   "HI-MID",  col::green },
-                { "eqHighFreq",  "eqHighGain",  "eqHighQ",    "HIGH",    col::magenta } };
+                { "eqHighFreq",  "eqHighGain",  "eqHighQ",    "HIGH",    col::magenta },
+                { "eqLoMidFreq", "eqLoMidGain", "eqLoMidQ",   "LO-MID",  col::coral },
+                { "eqPresFreq",  "eqPresGain",  "eqPresQ",    "PRESENCE", juce::Colour (0xff7aa8ff) } };
             return defs[i];
         }
 
@@ -727,6 +729,8 @@ namespace orv
             auto cMid  = C::makePeakFilter (sr, param ("eqMidFreq"), param ("eqMidQ"), gain (param ("eqMidGain")));
             auto cHiM  = C::makePeakFilter (sr, param ("eqHiMidFreq"), param ("eqHiMidQ"), gain (param ("eqHiMidGain")));
             auto cHigh = C::makeHighShelf (sr, param ("eqHighFreq"), param ("eqHighQ"), gain (param ("eqHighGain")));
+            auto cLoM  = C::makePeakFilter (sr, param ("eqLoMidFreq"), param ("eqLoMidQ"), gain (param ("eqLoMidGain")));
+            auto cPres = C::makePeakFilter (sr, param ("eqPresFreq"), param ("eqPresQ"), gain (param ("eqPresGain")));
 
             juce::Path curve;
             const float y0 = yDb (0.0f);
@@ -734,7 +738,8 @@ namespace orv
             {
                 const float f = fOfX (r.getX() + (float) px);
                 float mag = cLow->getMagnitudeForFrequency (f, sr) * cMid->getMagnitudeForFrequency (f, sr)
-                          * cHiM->getMagnitudeForFrequency (f, sr) * cHigh->getMagnitudeForFrequency (f, sr);
+                          * cHiM->getMagnitudeForFrequency (f, sr) * cHigh->getMagnitudeForFrequency (f, sr)
+                          * cLoM->getMagnitudeForFrequency (f, sr) * cPres->getMagnitudeForFrequency (f, sr);
                 if (hpfOn) mag *= cHpf->getMagnitudeForFrequency (f, sr);
                 const float y = yDb (juce::Decibels::gainToDecibels (mag, -60.0f));
                 if (px == 0) curve.startNewSubPath (r.getX(), y); else curve.lineTo (r.getX() + (float) px, y);
@@ -748,7 +753,7 @@ namespace orv
             strokeGlow (g, curve, col::teal, 2.5f);
 
             // puntos
-            for (int i = 0; i < 5; ++i)
+            for (int i = 0; i < 7; ++i)
             {
                 const auto n = node (i);
                 const auto p = nodePos (i);
@@ -874,7 +879,7 @@ namespace orv
         int hitTest (juce::Point<float> p) const
         {
             int best = -1; float bestD = 18.0f;
-            for (int i = 0; i < 5; ++i)
+            for (int i = 0; i < 7; ++i)
             {
                 const float d = nodePos (i).getDistanceFrom (p);
                 if (d <= bestD) { bestD = d; best = i; }

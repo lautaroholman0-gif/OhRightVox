@@ -97,7 +97,7 @@ public:
 
 private:
     using Filter = juce::dsp::IIR::Filter<float>;
-    void updateEq(const float (&v)[13]);
+    void updateEq(const float (&v)[19]);
     void updatePultec(const orvdsp::PultecSettings&);
 
     juce::dsp::Reverb reverb;
@@ -110,8 +110,8 @@ private:
     bool reverbWasOn = true;
     double currentSampleRate = 44100.0;
 
-    Filter hpf[2], low[2], mid[2], hiMid[2], high[2];
-    float eqCache[13] = {};
+    Filter hpf[2], low[2], mid[2], hiMid[2], high[2], loMid[2], pres[2];
+    float eqCache[19] = {};
     float state1176 = 0.0f, stateLA = 0.0f;   // reducción de ganancia actual (dB)
 
     // SFX (doubler / chorus / widener / tape sat)
@@ -141,6 +141,7 @@ private:
     std::vector<float> delayBuf[2];
     int delaySize = 0, delayWrite = 0;
     float fbLp[2] = { 0.0f, 0.0f };
+    float dTimeSm = -1.0f, dWetSm = 0.0f, dNormSm = 1.0f, dFbSm = 0.0f;   // valores suavizados del delay (evitan clics)
     float dEq[2][4] = {};                  // filtros de tono del delay (low cut / high cut, 12 dB/oct)
     Filter revLo[2], revHi[2];             // tono extra de la reverb
     float lfoPhase = 0.0f;
