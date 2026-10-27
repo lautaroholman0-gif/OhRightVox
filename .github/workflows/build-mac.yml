@@ -16,5 +16,11 @@ jobs:
         run: |
           mkdir dmg
           cp -R build/OhRightVox_artefacts/Release/VST3/OhRightVox.vst3 dmg/
-          cp installer/Instalar_OhRightVox.command dmg/
-          chmod +x
+          printf '#!/bin/bash\ncd "$(dirname "$0")"\nmkdir -p "$HOME/Library/Audio/Plug-Ins/VST3"\nrm -rf "$HOME/Library/Audio/Plug-Ins/VST3/OhRightVox.vst3"\ncp -R OhRightVox.vst3 "$HOME/Library/Audio/Plug-Ins/VST3/"\nxattr -cr "$HOME/Library/Audio/Plug-Ins/VST3/OhRightVox.vst3"\necho "Listo. Reinicia Ableton."\nsleep 3\n' > dmg/Instalar_OhRightVox.command
+          chmod 755 dmg/Instalar_OhRightVox.command
+          codesign --force --deep -s - dmg/OhRightVox.vst3
+          hdiutil create -volname "OhRightVox" -srcfolder dmg -ov -format UDZO OhRightVox.dmg
+      - uses: actions/upload-artifact@v4
+        with:
+          name: OhRightVox-dmg
+          path: OhRightVox.dmg
