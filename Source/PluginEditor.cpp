@@ -262,6 +262,7 @@ OhRightVoxAudioProcessorEditor::OhRightVoxAudioProcessorEditor(OhRightVoxAudioPr
 OhRightVoxAudioProcessorEditor::~OhRightVoxAudioProcessorEditor()
 {
     audioProcessor.deessListen = false;
+    audioProcessor.eqSolo = -1;
     setLookAndFeel(nullptr);
 }
 
@@ -536,6 +537,9 @@ void OhRightVoxAudioProcessorEditor::paint(juce::Graphics& g)
             g.drawText("OHRIGHTVOX", area.translated(off.x, off.y), juce::Justification::centred);
         g.setColour(col::teal);
         g.drawText("OHRIGHTVOX", area, juce::Justification::centred);
+        g.setColour(col::dim);
+        g.setFont(font(15.0f, true).withExtraKerningFactor(0.04f));
+        g.drawText("by ohrightclass", 16, 0, 260, 52, juce::Justification::centredLeft);
 
     }
 

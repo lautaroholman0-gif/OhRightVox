@@ -75,6 +75,7 @@ public:
 
     // Escucha solo la banda del de-esser (no se guarda en presets ni en el proyecto)
     std::atomic<bool> deessListen { false };
+    std::atomic<int> eqSolo { -1 };       // punto del EQ en SOLO (-1 = ninguno)
 
     juce::AudioProcessorValueTreeState parameters;
 
@@ -125,6 +126,9 @@ private:
 
     // de-esser
     std::vector<float> listenBuf[2];
+    std::vector<float> eqSoloBuf[2];
+    Filter soloF[2];
+    float soloCache[3] = { -2.0f, 0.0f, 0.0f };
     Filter deessBand[2];
     float deessCache = -1.0f, deessEnv = 0.0f, deessState = 0.0f;
 

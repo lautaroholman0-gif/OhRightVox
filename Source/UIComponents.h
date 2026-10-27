@@ -759,12 +759,18 @@ namespace orv
                 const auto p = nodePos (i);
                 const bool active = (i == hover || i == dragging);
                 const bool isSel = i == selected;
+                const bool soloed = proc.eqSolo.load() == i;
                 const bool nodeOn = i != 0 || hpfOn;
                 const float rad = active ? 12.0f : 10.0f;
                 if (active || isSel)
                 {
                     g.setColour (n.colour.withAlpha (isSel ? 0.30f : 0.20f));
                     g.fillEllipse (p.x - 19.0f, p.y - 19.0f, 38.0f, 38.0f);
+                }
+                if (soloed)
+                {
+                    g.setColour (juce::Colours::white);
+                    g.drawEllipse (p.x - 17.0f, p.y - 17.0f, 34.0f, 34.0f, 2.4f);
                 }
                 if (nodeOn)
                 {
@@ -780,7 +786,7 @@ namespace orv
                 }
                 g.setColour (nodeOn ? n.colour : col::off);
                 g.setFont (font (10.0f, true));
-                g.drawText (n.name, juce::Rectangle<float> (70.0f, 12.0f).withCentre ({ p.x, juce::jmax (p.y - 21.0f, 12.0f) }),
+                g.drawText (soloed ? juce::String (n.name) + " SOLO" : juce::String (n.name), juce::Rectangle<float> (90.0f, 12.0f).withCentre ({ p.x, juce::jmax (p.y - 21.0f, 12.0f) }),
                             juce::Justification::centred);
             }
 
@@ -811,6 +817,19 @@ namespace orv
 
         void mouseDown (const juce::MouseEvent& e) override
         {
+            if (e.mods.isPopupMenu())   // clic derecho: SOLO de ese punto (otra vez para apagarlo)
+            {
+                const int i = hitTest (e.position);
+                dragging = -1;
+                if (i >= 0)
+                {
+                    selected = i;
+                    if (onSelect) onSelect (i);
+                    proc.eqSolo = proc.eqSolo.load() == i ? -1 : i;
+                    repaint();
+                }
+                return;
+            }
             dragging = hitTest (e.position);
             if (dragging < 0) return;
             selected = dragging;

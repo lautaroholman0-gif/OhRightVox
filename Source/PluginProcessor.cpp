@@ -144,6 +144,9 @@ void OhRightVoxAudioProcessor::prepareToPlay(double sampleRate, int samplesPerBl
     }
     deessCache = -1.0f; deessEnv = 0.0f; deessState = 0.0f;
     for (auto& v : listenBuf) v.assign((size_t) juce::jmax(samplesPerBlock, 8192), 0.0f);
+    for (auto& v : eqSoloBuf) v.assign((size_t) juce::jmax(samplesPerBlock, 8192), 0.0f);
+    for (auto& f : soloF) f.reset();
+    soloCache[0] = -2.0f;
     for (auto& v : pultCache) v = -1.0e9f;
     reverbBuf.setSize(2, juce::jmax(samplesPerBlock, 64), false, true, true);
     sfxSize = (int) (sampleRate * 0.1) + 8;
@@ -250,6 +253,29 @@ void OhRightVoxAudioProcessor::processBlock(juce::AudioBuffer<float>& buffer, ju
                             P("eqLoMidFreq"), P("eqLoMidGain"), P("eqLoMidQ"),
                             P("eqPresFreq"), P("eqPresGain"), P("eqPresQ") };
     updateEq(eqv);
+
+    // SOLO de un punto del EQ: se escucha solo la zona que ese punto toca (clic derecho sobre el punto)
+    int soloIdx = eqSolo.load();
+    if (soloIdx >= 0 && (size_t) numSamples > eqSoloBuf[0].size()) soloIdx = -1;
+    if (soloIdx >= 0)
+    {
+        static const char* fId[7] = { "hpfFreq", "eqLowFreq", "eqMidFreq", "eqHiMidFreq", "eqHighFreq", "eqLoMidFreq", "eqPresFreq" };
+        static const char* qId[7] = { nullptr, "eqLowQ", "eqMidQ", "eqHiMidQ", "eqHighQ", "eqLoMidQ", "eqPresQ" };
+        soloIdx = juce::jlimit(0, 6, soloIdx);
+        const float sf = P(fId[soloIdx]);
+        const float sq = qId[soloIdx] != nullptr ? P(qId[soloIdx]) : 0.7071f;
+        if (std::abs(soloCache[0] - (float) soloIdx) > 0.5f || std::abs(soloCache[1] - sf) > 1.0e-4f || std::abs(soloCache[2] - sq) > 1.0e-4f)
+        {
+            soloCache[0] = (float) soloIdx; soloCache[1] = sf; soloCache[2] = sq;
+            const float fq = juce::jmin(sf, (float) (0.45 * currentSampleRate));
+            orvdsp::C::Ptr cs;
+            if (soloIdx == 0 || soloIdx == 1)      cs = orvdsp::C::makeLowPass(currentSampleRate, fq, 0.7071f);    // lo que cortan / mueven los graves
+            else if (soloIdx == 4)                 cs = orvdsp::C::makeHighPass(currentSampleRate, fq, 0.7071f);   // lo que mueven los agudos
+            else                                   cs = orvdsp::C::makeBandPass(currentSampleRate, fq, sq);        // banda alrededor del punto
+            for (int c = 0; c < 2; ++c) *soloF[c].coefficients = *cs;
+        }
+    }
+    else soloCache[0] = -2.0f;
 
     // de-esser: solo reduce la banda de las eses, el resto de la voz queda intacto
     const bool deessOn = P("deessOn") > 0.5f;
@@ -375,6 +401,8 @@ void OhRightVoxAudioProcessor::processBlock(juce::AudioBuffer<float>& buffer, ju
         else gateGain = 1.0f;
 
         // EQ
+        if (soloIdx >= 0)
+            for (int c = 0; c < numCh; ++c) eqSoloBuf[c][(size_t) n] = soloF[c].processSample(s[c]);
         for (int c = 0; c < numCh; ++c)
         {
             float x = s[c];
@@ -722,6 +750,14 @@ void OhRightVoxAudioProcessor::processBlock(juce::AudioBuffer<float>& buffer, ju
     }
 
     buffer.applyGain(juce::Decibels::decibelsToGain(P("output")));
+
+    // SOLO de un punto del EQ
+    if (soloIdx >= 0)
+        for (int c = 0; c < numCh; ++c)
+        {
+            auto* d = buffer.getWritePointer(c);
+            for (int n = 0; n < numSamples; ++n) d[n] = eqSoloBuf[c][(size_t) n];
+        }
 
     // modo SOLO del de-esser: solo se escucha la banda que está vigilando
     if (listening)
