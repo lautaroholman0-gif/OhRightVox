@@ -59,7 +59,7 @@ private:
     orv::ChoiceButtons ratioButtons, modeButtons;
     orv::RadioList delayTypeList, reverbTypeList;
     orv::ChoiceButtons pultLowFreqButtons, pultHiFreqButtons, pultAttFreqButtons;
-    juce::ComboBox presetBox;
+    juce::ComboBox presetBox, scaleBox;
     juce::TextButton presetPrev { "<" }, presetNext { ">" }, presetSave { "GUARDAR" }, presetDelete { "BORRAR" };
     std::vector<std::pair<juce::String, bool>> presetEntries;   // (nombre, es de fábrica)
     orv::StereoMeter inMeter { true }, outMeter { false };

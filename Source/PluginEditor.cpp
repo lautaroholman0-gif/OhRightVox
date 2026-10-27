@@ -264,8 +264,36 @@ OhRightVoxAudioProcessorEditor::OhRightVoxAudioProcessorEditor(OhRightVoxAudioPr
     presetDelete.onClick = [this] { promptDeletePreset(); };
     refreshPresetList();
 
+    // tamaño de la ventana (se recuerda entre sesiones)
+    static const float scales[5] = { 1.0f, 0.9f, 0.8f, 0.7f, 0.6f };
+    {
+        for (int i = 0; i < 5; ++i)
+            scaleBox.addItem("SIZE " + juce::String(juce::roundToInt(scales[i] * 100.0f)) + " %", i + 1);
+        scaleBox.setColour(juce::ComboBox::backgroundColourId, col::well);
+        scaleBox.setColour(juce::ComboBox::textColourId, col::text);
+        scaleBox.setColour(juce::ComboBox::outlineColourId, col::border);
+        scaleBox.setColour(juce::ComboBox::arrowColourId, col::teal);
+        scaleBox.setMouseCursor(juce::MouseCursor::PointingHandCursor);
+        const auto scaleFile = audioProcessor.presetFolder().getParentDirectory().getChildFile("ui_scale.txt");
+        int sel = 1;
+        if (scaleFile.existsAsFile())
+        {
+            const float saved = scaleFile.loadFileAsString().trim().getFloatValue();
+            for (int i = 0; i < 5; ++i) if (std::abs(scales[i] - saved) < 0.01f) sel = i + 1;
+        }
+        scaleBox.setSelectedId(sel, juce::dontSendNotification);
+        scaleBox.onChange = [this, scaleFile] {
+            const float sc = scales[juce::jlimit(0, 4, scaleBox.getSelectedId() - 1)];
+            scaleFile.getParentDirectory().createDirectory();
+            scaleFile.replaceWithText(juce::String(sc));
+            setScaleFactor(sc);
+        };
+        addAndMakeVisible(scaleBox);
+    }
+
     refreshModuleLook();
     setSize(1484, 732);
+    setScaleFactor(scales[juce::jlimit(0, 4, scaleBox.getSelectedId() - 1)]);
     startTimerHz(30);
 }
 
@@ -641,6 +669,8 @@ void OhRightVoxAudioProcessorEditor::resized()
     delayRect = { xs[7], top, widths[7], dH };
     reverbRect = { xs[7], top + dH + 6, widths[7], h - dH - 6 };
     outputRect = { xs[8], top, widths[8], h };
+
+    scaleBox.setBounds(168, 10, 120, 32);
 
     // barra de presets (arriba a la derecha)
     {
