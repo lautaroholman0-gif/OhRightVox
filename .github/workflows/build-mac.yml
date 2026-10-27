@@ -14,13 +14,23 @@ jobs:
         run: |
           cmake -S . -B build -DCMAKE_BUILD_TYPE=Release -DCMAKE_OSX_ARCHITECTURES="arm64;x86_64"
           cmake --build build --config Release --target OhRightVox_VST3 -j 4
-      - name: Crear .dmg
+      - name: Crear instalador .pkg y .dmg
         run: |
-          mkdir dmg
-          cp -R build/OhRightVox_artefacts/Release/VST3/OhRightVox.vst3 dmg/
-          printf '#!/bin/bash\ncd "$(dirname "$0")"\nmkdir -p "$HOME/Library/Audio/Plug-Ins/VST3"\nrm -rf "$HOME/Library/Audio/Plug-Ins/VST3/OhRightVox.vst3"\ncp -R OhRightVox.vst3 "$HOME/Library/Audio/Plug-Ins/VST3/"\nxattr -cr "$HOME/Library/Audio/Plug-Ins/VST3/OhRightVox.vst3"\necho "Listo. Reinicia Ableton."\nsleep 3\n' > dmg/Instalar_OhRightVox.command
-          chmod 755 dmg/Instalar_OhRightVox.command
-          codesign --force --deep -s - dmg/OhRightVox.vst3
+          mkdir -p root/Library/Audio/Plug-Ins/VST3 scripts dmg
+          cp -R build/OhRightVox_artefacts/Release/VST3/OhRightVox.vst3 root/Library/Audio/Plug-Ins/VST3/
+          codesign --force --deep -s - root/Library/Audio/Plug-Ins/VST3/OhRightVox.vst3
+          cat > scripts/postinstall <<'EOF'
+          #!/bin/bash
+          xattr -cr /Library/Audio/Plug-Ins/VST3/OhRightVox.vst3
+          u=$(stat -f%Su /dev/console)
+          rm -rf "/Users/$u/Library/Audio/Plug-Ins/VST3/OhRightVox.vst3"
+          exit 0
+          EOF
+          chmod 755 scripts/postinstall
+          pkgbuild --analyze --root root comp.plist
+          plutil -replace 0.BundleIsRelocatable -bool NO comp.plist
+          pkgbuild --root root --component-plist comp.plist --scripts scripts --identifier com.ohrightvox.vst3 --version 1.0 --install-location / OhRightVox-component.pkg
+          productbuild --package OhRightVox-component.pkg dmg/Instalar-OhRightVox.pkg
           hdiutil create -volname "OhRightVox" -srcfolder dmg -ov -format UDZO OhRightVox.dmg
       - name: Publicar en Releases
         uses: softprops/action-gh-release@v2
