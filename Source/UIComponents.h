@@ -817,7 +817,7 @@ namespace orv
 
         void mouseDown (const juce::MouseEvent& e) override
         {
-            if (e.mods.isPopupMenu())   // clic derecho: SOLO de ese punto (otra vez para apagarlo)
+            if (e.mods.isPopupMenu())   // clic derecho mantenido: SOLO de ese punto; al soltar se apaga
             {
                 const int i = hitTest (e.position);
                 dragging = -1;
@@ -825,7 +825,8 @@ namespace orv
                 {
                     selected = i;
                     if (onSelect) onSelect (i);
-                    proc.eqSolo = proc.eqSolo.load() == i ? -1 : i;
+                    proc.eqSolo = i;      // SOLO mientras se mantiene apretado el clic derecho
+                    soloHeld = true;
                     repaint();
                 }
                 return;
@@ -850,6 +851,7 @@ namespace orv
 
         void mouseUp (const juce::MouseEvent&) override
         {
+            if (soloHeld) { soloHeld = false; proc.eqSolo = -1; repaint(); return; }
             if (dragging >= 0)
             {
                 const auto n = node (dragging);
@@ -921,6 +923,7 @@ namespace orv
                 p->setValueNotifyingHost (p->convertTo0to1 (juce::jlimit (range.start, range.end, v)));
         }
 
+        bool soloHeld = false;
         int hover = -1, dragging = -1, selected = 2;
     };
 }
