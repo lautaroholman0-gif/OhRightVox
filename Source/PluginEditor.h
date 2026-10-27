@@ -37,9 +37,10 @@ private:
     juce::Slider laGain, laPeak;
     juce::Slider delayTime, delayFeedback, delayMix;
     juce::Slider reverbSize, reverbDecay, reverbMix, delayDiv;
-    juce::Slider sfxAmount, sfxP2, sfxP3, sfxTone;
+    juce::Slider sfxP2, sfxP3, sfxTone;
+    juce::Slider sfxMix[7];
     juce::Slider delayLow, delayHigh, reverbLow, reverbHigh;
-    juce::ToggleButton sfxBtn[8];
+    juce::ToggleButton sfxBtn[7], sfxDry;
     juce::Slider deessAmount, deessFreq;
     juce::Slider pultLowBoost, pultLowAtten, pultHiBoost, pultHiBw, pultHiAtten;
 
@@ -47,7 +48,7 @@ private:
                 eqFreqLabel, eqGainLabel, eqQLabel, c76InLabel, c76OutLabel, c76AtkLabel, c76RelLabel,
                 ratioLabel, laGainLabel, laPeakLabel, delayTimeLabel, delayFeedbackLabel, delayMixLabel,
                 reverbSizeLabel, reverbDecayLabel, reverbMixLabel,
-                deessAmountLabel, deessFreqLabel, delayDivLabel, sfxAmountLabel, sfxP2Label, sfxP3Label, sfxToneLabel, delayLowLabel, delayHighLabel, reverbLowLabel, reverbHighLabel,
+                deessAmountLabel, deessFreqLabel, delayDivLabel, sfxP2Label, sfxP3Label, sfxToneLabel, delayLowLabel, delayHighLabel, reverbLowLabel, reverbHighLabel,
                 pultLowBoostLabel, pultLowAttenLabel, pultHiBoostLabel, pultHiBwLabel, pultHiAttenLabel;
 
     orv::EqGraph eqGraph;
@@ -70,12 +71,13 @@ private:
 
     using SliderAttachment = juce::AudioProcessorValueTreeState::SliderAttachment;
     using ButtonAttachment = juce::AudioProcessorValueTreeState::ButtonAttachment;
-    std::unique_ptr<ButtonAttachment> sfxBtnAttach[8];
+    std::unique_ptr<ButtonAttachment> sfxBtnAttach[7], sfxDryAttach;
+    std::unique_ptr<SliderAttachment> sfxMixAttach[7];
     std::unique_ptr<ButtonAttachment> gateBypassAttach, c76OnAttach, laOnAttach, deessOnAttach, pultOnAttach, sfxOnAttach, delayOnAttach, reverbOnAttach, delaySyncAttach;
     std::unique_ptr<SliderAttachment> inGainAttach, outputAttach, gateThrAttach, gateRelAttach, gateAtkAttach,
         eqFreqAttach, eqGainAttach, eqQAttach, c76InAttach, c76OutAttach, c76AtkAttach, c76RelAttach,
         laGainAttach, laPeakAttach, delayTimeAttach, delayFeedbackAttach, delayMixAttach,
-        reverbSizeAttach, reverbDecayAttach, reverbMixAttach, deessAmountAttach, deessFreqAttach, sfxAmountAttach, sfxP2Attach, sfxP3Attach, sfxToneAttach, delayDivAttach, delayLowAttach, delayHighAttach, reverbLowAttach, reverbHighAttach,
+        reverbSizeAttach, reverbDecayAttach, reverbMixAttach, deessAmountAttach, deessFreqAttach, sfxP2Attach, sfxP3Attach, sfxToneAttach, delayDivAttach, delayLowAttach, delayHighAttach, reverbLowAttach, reverbHighAttach,
         pultLowBoostAttach, pultLowAttenAttach, pultHiBoostAttach, pultHiBwAttach, pultHiAttenAttach;
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR(OhRightVoxAudioProcessorEditor)

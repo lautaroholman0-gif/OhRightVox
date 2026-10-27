@@ -125,7 +125,8 @@ private:
     float sfxPh[4] = { 0.0f, 1.7f, 3.1f, 4.4f };
     float sfxLp[2] = { 0.0f, 0.0f };
     float tapeLp[2] = { 0.0f, 0.0f };
-    float shPh[2] = { 0.0f, 0.37f };       // fases de los pitch shifters (octava arriba / abajo)
+    float sfxLp2[2] = { 0.0f, 0.0f }, sfxHp[2] = { 0.0f, 0.0f };   // filtros del tono de las voces agregadas
+    float radioHp[2] = { 0.0f, 0.0f }, radioLp[3] = { 0.0f, 0.0f, 0.0f };   // filtros del efecto radio
     float lofiHold = 0.0f;  int lofiCount = 0;
 
     // de-esser

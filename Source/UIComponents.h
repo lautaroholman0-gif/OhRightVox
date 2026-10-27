@@ -134,6 +134,27 @@ namespace orv
                                float minSliderPos, float maxSliderPos, juce::Slider::SliderStyle style,
                                juce::Slider& s) override
         {
+            if (style == juce::Slider::LinearBar)   // barra compacta con el valor adentro (MIX de cada capa)
+            {
+                const auto r = juce::Rectangle<float> ((float) x, (float) y, (float) width, (float) height).reduced (0.5f);
+                const auto accent = s.findColour (juce::Slider::trackColourId);
+                g.setColour (col::well);
+                g.fillRoundedRectangle (r, 6.0f);
+                {
+                    juce::Graphics::ScopedSaveState ss (g);
+                    juce::Path clip; clip.addRoundedRectangle (r, 6.0f);
+                    g.reduceClipRegion (clip);
+                    const float prop = (float) s.valueToProportionOfLength (s.getValue());
+                    g.setColour (accent.withAlpha (0.45f));
+                    g.fillRect (r.withWidth (juce::jmax (0.0f, r.getWidth() * prop)));
+                }
+                g.setColour (col::border);
+                g.drawRoundedRectangle (r, 6.0f, 1.2f);
+                g.setColour (col::text);
+                g.setFont (font (11.5f, true));
+                g.drawText (s.getTextFromValue (s.getValue()), r, juce::Justification::centred);
+                return;
+            }
             if (style != juce::Slider::LinearVertical)
             {
                 juce::LookAndFeel_V4::drawLinearSlider (g, x, y, width, height, sliderPos, minSliderPos, maxSliderPos, style, s);

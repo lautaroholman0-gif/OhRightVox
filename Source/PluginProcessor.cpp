@@ -77,15 +77,17 @@ juce::AudioProcessorValueTreeState::ParameterLayout OhRightVoxAudioProcessor::cr
     // delay
     // SFX: efectos de voz (antes del delay y la reverb)
     layout.add(std::make_unique<APB>("sfxOn", "SFX On", true));
-    layout.add(std::make_unique<APB>("sfxDouble", "SFX Double", true));
-    layout.add(std::make_unique<APB>("sfxChorus", "SFX Chorus", false));
-    layout.add(std::make_unique<APB>("sfxWide", "SFX Wide", false));
-    layout.add(std::make_unique<APB>("sfxSlap", "SFX Slap", false));
-    layout.add(std::make_unique<APB>("sfxOctUp", "SFX Octave Up", false));
-    layout.add(std::make_unique<APB>("sfxOctDn", "SFX Octave Down", false));
-    layout.add(std::make_unique<APB>("sfxLofi", "SFX Lo-Fi", false));
-    layout.add(std::make_unique<APB>("sfxTape", "SFX Tape", false));
-    layout.add(std::make_unique<APF>("sfxAmount", "SFX Mix", juce::NormalisableRange<float>(0.0f, 1.0f, 0.01f), 0.0f));
+    layout.add(std::make_unique<APB>("sfxDry", "SFX Original Voice", true));
+    {
+        const char* ids[7]   = { "sfxDouble", "sfxChorus", "sfxWide", "sfxSlap", "sfxLofi", "sfxRadio", "sfxTape" };
+        const char* names[7] = { "Double", "Chorus", "Wide", "Slap", "Lo-Fi", "Radio", "Tape" };
+        for (int i = 0; i < 7; ++i)
+        {
+            layout.add(std::make_unique<APB>(ids[i], juce::String("SFX ") + names[i], false));
+            layout.add(std::make_unique<APF>(juce::String(ids[i]) + "Mix", juce::String("SFX ") + names[i] + " Mix",
+                                             juce::NormalisableRange<float>(0.0f, 1.0f, 0.01f), 0.5f));
+        }
+    }
     layout.add(std::make_unique<APF>("sfxP2", "SFX Width", juce::NormalisableRange<float>(0.0f, 1.0f, 0.01f), 0.7f));
     layout.add(std::make_unique<APF>("sfxP3", "SFX Motion", juce::NormalisableRange<float>(0.0f, 1.0f, 0.01f), 0.4f));
     layout.add(std::make_unique<APF>("sfxTone", "SFX Tone", juce::NormalisableRange<float>(0.0f, 1.0f, 0.01f), 0.75f));
@@ -151,7 +153,8 @@ void OhRightVoxAudioProcessor::prepareToPlay(double sampleRate, int samplesPerBl
     reverbBuf.setSize(2, juce::jmax(samplesPerBlock, 64), false, true, true);
     sfxSize = (int) (sampleRate * 0.1) + 8;
     for (auto& b : sfxBuf) b.assign((size_t) sfxSize, 0.0f);
-    sfxWrite = 0; sfxLp[0] = sfxLp[1] = 0.0f; tapeLp[0] = tapeLp[1] = 0.0f; shPh[0] = 0.0f; shPh[1] = 0.37f; lofiHold = 0.0f; lofiCount = 0;
+    sfxWrite = 0; sfxLp[0] = sfxLp[1] = 0.0f; sfxLp2[0] = sfxLp2[1] = 0.0f; sfxHp[0] = sfxHp[1] = 0.0f; tapeLp[0] = tapeLp[1] = 0.0f;
+    radioHp[0] = radioHp[1] = 0.0f; radioLp[0] = radioLp[1] = radioLp[2] = 0.0f; lofiHold = 0.0f; lofiCount = 0;
     delaySize = (int) (sampleRate * 4.1) + 8;   // alcanza para 1/1 a 60 BPM
     for (auto& b : preBuf) b.assign((size_t) ((int) (sampleRate * 0.2) + 8), 0.0f);
     preWrite = 0; revTypeCache = -1; reverbWasOn = true;
@@ -318,22 +321,31 @@ void OhRightVoxAudioProcessor::processBlock(juce::AudioBuffer<float>& buffer, ju
                                             juce::roundToInt(P("pultHiFreq")), P("pultHiBoost"), P("pultHiBw"),
                                             juce::roundToInt(P("pultAttFreq")), P("pultHiAtten")));
 
-    // SFX: capas que se pueden combinar
+    // SFX: capas combinables, cada una con su propio volumen (MIX)
     const bool sfxActive = P("sfxOn") > 0.5f;
-    const bool lyDouble = P("sfxDouble") > 0.5f, lyChorus = P("sfxChorus") > 0.5f, lyWide = P("sfxWide") > 0.5f,
-               lySlap = P("sfxSlap") > 0.5f, lyOctUp = P("sfxOctUp") > 0.5f, lyOctDn = P("sfxOctDn") > 0.5f,
-               lyLofi = P("sfxLofi") > 0.5f, lyTape = P("sfxTape") > 0.5f;
-    const float sfxA = P("sfxAmount"), sfxW = P("sfxP2"), sfxM = P("sfxP3"), sfxT = P("sfxTone");
+    const bool sfxDryOn = P("sfxDry") > 0.5f;
+    auto layerMix = [&](const char* id, const char* mixId, float scale) { return P(id) > 0.5f ? P(mixId) * scale : 0.0f; };
+    const float mxDouble = layerMix("sfxDouble", "sfxDoubleMix", 1.2f);
+    const float mxChorus = layerMix("sfxChorus", "sfxChorusMix", 1.2f);
+    const float mxWide   = layerMix("sfxWide", "sfxWideMix", 1.2f);
+    const float mxSlap   = layerMix("sfxSlap", "sfxSlapMix", 1.2f);
+    const float mxLofi   = layerMix("sfxLofi", "sfxLofiMix", 1.0f);
+    const float mxRadio  = layerMix("sfxRadio", "sfxRadioMix", 1.4f);
+    const float mxTape   = layerMix("sfxTape", "sfxTapeMix", 1.0f);
+    const float sfxW = P("sfxP2"), sfxM = P("sfxP3"), sfxT = P("sfxTone");
     const float twoPiF = juce::MathConstants<float>::twoPi;
-    const float lfoRate = 0.2f + sfxM * 2.2f;
+    const float lfoRate = 0.15f + sfxM * 2.0f;
     const float sfxLfoInc[4] = { twoPiF * lfoRate / sr, twoPiF * lfoRate * 0.77f / sr, twoPiF * lfoRate * 1.13f / sr, twoPiF * lfoRate * 0.61f / sr };
     const float sfxLpA = std::exp(-twoPiF * juce::jmin(1500.0f * std::pow(13.0f, sfxT), 0.45f * sr) / sr);
+    const float sfxHpA = std::exp(-twoPiF * 120.0f / sr);
+    const float radHpA = std::exp(-twoPiF * 450.0f / sr);
+    const float radLpA = std::exp(-twoPiF * 3200.0f / sr);
+    const float radLp2A = std::exp(-twoPiF * 4500.0f / sr);
     const float tapeLpA = std::exp(-twoPiF * juce::jmin(11000.0f, 0.45f * sr) / sr);
-    const float tapeK = 1.0f + sfxA * 4.0f;
-    const int nWetLayers = (int) lyDouble + (int) lyChorus + (int) lyWide + (int) lySlap + (int) lyOctUp + (int) lyOctDn + (int) lyLofi;
-    const float sfxWetG = sfxA * 0.85f;
-    const float sfxNorm = 1.0f / std::sqrt(1.0f + (float) nWetLayers * sfxA * sfxA * 0.35f);
-    const float shLen = 0.040f * sr;
+    const float sfxWetSum = mxDouble + mxChorus + mxWide + mxSlap + mxLofi + mxRadio;
+    const bool anySfx = sfxWetSum > 0.0005f || mxTape > 0.0005f;
+    const float sfxSq = mxDouble * mxDouble + mxChorus * mxChorus + mxWide * mxWide + mxSlap * mxSlap + mxLofi * mxLofi + mxRadio * mxRadio;
+    const float sfxNorm = sfxDryOn ? 1.0f / std::sqrt(1.0f + 0.4f * sfxSq) : 1.0f;
     const int lofiStep = juce::jmax(1, juce::roundToInt(sr / 11000.0f));
 
     // tono del delay: LOW CUT y HIGH CUT (se aplican a cada repetición, así se van oscureciendo)
@@ -495,7 +507,7 @@ void OhRightVoxAudioProcessor::processBlock(juce::AudioBuffer<float>& buffer, ju
         }
 
         // SFX
-        if (sfxActive && sfxA > 0.0005f)
+        if (sfxActive && (anySfx || ! sfxDryOn))
         {
             const float inL = s[0], inR = numCh > 1 ? s[1] : s[0];
             const float midS = 0.5f * (inL + inR);
@@ -522,57 +534,63 @@ void OhRightVoxAudioProcessor::processBlock(juce::AudioBuffer<float>& buffer, ju
                 }
                 else wet[0] += v * gain * 0.7071f;
             };
-            auto shift = [&](int idx, float ratio)    // pitch shifter de dos cabezales con ventana suave
-            {
-                shPh[idx] += (1.0f - ratio) / shLen;
-                if (shPh[idx] >= 1.0f) shPh[idx] -= 1.0f;
-                if (shPh[idx] < 0.0f) shPh[idx] += 1.0f;
-                const float p1 = shPh[idx], p2 = p1 >= 0.5f ? p1 - 0.5f : p1 + 0.5f;
-                const float g1 = std::sin(juce::MathConstants<float>::pi * p1), g2 = std::sin(juce::MathConstants<float>::pi * p2);
-                return tap(2, p1 * shLen + 2.0f) * g1 * g1 + tap(2, p2 * shLen + 2.0f) * g2 * g2;
-            };
 
-            if (lyDouble)
+            if (mxDouble > 0.0f)      // doubler: dos copias apenas desfasadas que "respiran", abiertas a los costados
             {
-                addPan(tap(2, (0.022f + 0.003f * std::sin(sfxPh[0])) * sr), -sfxW, 1.0f);
-                addPan(tap(2, (0.031f + 0.003f * std::sin(sfxPh[1])) * sr), sfxW, 1.0f);
+                const float depth = (0.0010f + 0.0030f * sfxM) * sr;
+                addPan(tap(2, 0.019f * sr + depth * std::sin(sfxPh[0])), -sfxW, mxDouble);
+                addPan(tap(2, 0.027f * sr + depth * std::sin(sfxPh[1])), sfxW, mxDouble);
             }
-            if (lyChorus)
+            if (mxChorus > 0.0f)      // chorus: tres voces moduladas
             {
-                const float depth = (0.001f + sfxM * 0.005f) * sr;
+                const float depth = (0.0010f + 0.0040f * sfxM) * sr;
                 for (int i = 0; i < 3; ++i)
-                    addPan(tap(2, 0.014f * sr + depth * std::sin(sfxPh[i] + (float) i * 2.094f)), ((float) i - 1.0f) * sfxW, 0.85f);
+                    addPan(tap(2, 0.013f * sr + depth * std::sin(sfxPh[i] + (float) i * 2.094f)), ((float) i - 1.0f) * sfxW, mxChorus * 0.85f);
             }
-            if (lyWide)
+            if (mxWide > 0.0f)        // widener: copias cruzadas retrasadas unos ms
             {
-                addPan(tap(1, 0.011f * sr), -sfxW, 0.85f);
-                addPan(tap(0, 0.017f * sr), sfxW, 0.85f);
+                addPan(tap(1, 0.011f * sr), -sfxW, mxWide * 0.85f);
+                addPan(tap(0, 0.017f * sr), sfxW, mxWide * 0.85f);
             }
-            if (lySlap)
-                addPan(tap(2, 0.085f * sr), 0.3f * sfxW, 0.7f);
-            if (lyOctUp)
-                addPan(shift(0, 2.0f), 0.6f * sfxW, 0.55f);
-            if (lyOctDn)
-                addPan(shift(1, 0.5f), -0.6f * sfxW, 0.75f);
-            if (lyLofi)
+            if (mxSlap > 0.0f)
+                addPan(tap(2, 0.085f * sr), 0.3f * sfxW, mxSlap * 0.8f);
+            if (mxLofi > 0.0f)
             {
                 if (++lofiCount >= lofiStep) { lofiCount = 0; lofiHold = std::round(midS * 96.0f) / 96.0f; }
-                addPan(lofiHold, 0.0f, 0.5f);
+                addPan(lofiHold, 0.0f, mxLofi * 0.6f);
+            }
+            if (mxRadio > 0.0f)       // radio / teléfono: banda angosta (450 Hz - 3 kHz) y distorsión
+            {
+                float r = midS;
+                radioHp[0] = (1.0f - radHpA) * r + radHpA * radioHp[0];
+                r -= radioHp[0];
+                radioHp[1] = (1.0f - radHpA) * r + radHpA * radioHp[1];
+                r -= radioHp[1];
+                radioLp[0] = (1.0f - radLpA) * r + radLpA * radioLp[0];
+                radioLp[1] = (1.0f - radLpA) * radioLp[0] + radLpA * radioLp[1];
+                r = std::tanh(radioLp[1] * 6.0f) * 0.55f;      // distorsión: la voz queda "sucia" y presente
+                radioLp[2] = (1.0f - radLp2A) * r + radLp2A * radioLp[2];
+                addPan(radioLp[2], 0.0f, mxRadio);
             }
 
+            // las voces agregadas pierden graves (para que no ensucien) y se oscurecen con TONE
             for (int c = 0; c < 2; ++c)
             {
-                sfxLp[c] = (1.0f - sfxLpA) * wet[c] + sfxLpA * sfxLp[c];
-                wet[c] = sfxLp[c];
+                sfxHp[c] = (1.0f - sfxHpA) * wet[c] + sfxHpA * sfxHp[c];
+                float w = wet[c] - sfxHp[c];
+                sfxLp[c] = (1.0f - sfxLpA) * w + sfxLpA * sfxLp[c];
+                sfxLp2[c] = (1.0f - sfxLpA) * sfxLp[c] + sfxLpA * sfxLp2[c];
+                wet[c] = sfxLp2[c];
             }
             for (int c = 0; c < numCh; ++c)
             {
-                float y = (s[c] + wet[c] * sfxWetG) * sfxNorm;
-                if (lyTape)   // cinta: saturación suave y un poco de agudos menos
+                float y = ((sfxDryOn ? s[c] : 0.0f) + wet[c]) * sfxNorm;
+                if (mxTape > 0.0f)   // cinta: saturación en paralelo, cuanto más MIX más calentita
                 {
-                    const float sat = std::tanh(y * tapeK) / tapeK;
+                    const float k = 1.0f + 5.0f * mxTape;
+                    const float sat = std::tanh(y * k) / k;
                     tapeLp[c] = (1.0f - tapeLpA) * sat + tapeLpA * tapeLp[c];
-                    y = tapeLp[c];
+                    y = y * (1.0f - mxTape) + tapeLp[c] * mxTape;
                 }
                 s[c] = y;
             }
@@ -585,7 +603,7 @@ void OhRightVoxAudioProcessor::processBlock(juce::AudioBuffer<float>& buffer, ju
         }
         else if (sfxActive || sfxSize > 0)
         {
-            // sin efecto: la memoria se mantiene limpia para que al subir MIX no aparezcan restos
+            // sin efecto: la memoria se mantiene limpia para que al subir un MIX no aparezcan restos
             for (auto& b : sfxBuf) b[(size_t) sfxWrite] = 0.0f;
             if (++sfxWrite >= sfxSize) sfxWrite = 0;
         }
@@ -803,7 +821,7 @@ const std::vector<OhRightVoxAudioProcessor::FactoryPreset>& OhRightVoxAudioProce
             { "pultHiFreq", 4.0f }, { "pultHiBoost", 4.0f },
             { "delayType", 3.0f }, { "delayTime", 280.0f }, { "delayFeedback", 0.3f }, { "delayMix", 0.12f },
             { "reverbType", 0.0f }, { "reverbSize", 0.4f }, { "reverbDecay", 0.4f }, { "reverbMix", 0.08f },
-            { "sfxDouble", 1.0f }, { "sfxWide", 1.0f }, { "sfxAmount", 0.30f }, { "sfxP2", 0.7f }, { "sfxP3", 0.4f } } },
+            { "sfxDouble", 1.0f }, { "sfxDoubleMix", 0.35f }, { "sfxP2", 0.7f }, { "sfxP3", 0.4f } } },
         { "Warm Intimate", {
             { "hpfFreq", 70.0f }, { "eqLowFreq", 150.0f }, { "eqLowGain", 2.0f }, { "eqHiMidFreq", 3000.0f }, { "eqHiMidGain", -1.5f },
             { "eqHighFreq", 8000.0f }, { "eqHighGain", 1.0f }, { "deessAmount", 25.0f },
@@ -817,7 +835,17 @@ const std::vector<OhRightVoxAudioProcessor::FactoryPreset>& OhRightVoxAudioProce
             { "pultHiFreq", 6.0f }, { "pultHiBoost", 5.0f }, { "pultHiBw", 7.0f },
             { "delayType", 2.0f }, { "delayTime", 220.0f }, { "delayFeedback", 0.2f }, { "delayMix", 0.10f },
             { "reverbType", 1.0f }, { "reverbSize", 0.6f }, { "reverbDecay", 0.6f }, { "reverbMix", 0.15f },
-            { "sfxDouble", 0.0f }, { "sfxChorus", 1.0f }, { "sfxAmount", 0.20f }, { "sfxP2", 0.5f }, { "sfxP3", 0.3f } } }
+            { "sfxChorus", 1.0f }, { "sfxChorusMix", 0.25f }, { "sfxP2", 0.5f }, { "sfxP3", 0.3f } } },
+        { "Adlibs Estereo", {
+            { "hpfFreq", 120.0f }, { "eqHighFreq", 10000.0f }, { "eqHighGain", 2.0f }, { "deessAmount", 40.0f },
+            { "c76In", 45.0f }, { "c76Ratio", 1.0f }, { "laPeak", 35.0f }, { "laGain", 15.0f },
+            { "sfxDry", 0.0f }, { "sfxDouble", 1.0f }, { "sfxDoubleMix", 0.8f }, { "sfxChorus", 1.0f }, { "sfxChorusMix", 0.3f },
+            { "sfxWide", 1.0f }, { "sfxWideMix", 0.4f }, { "sfxP2", 1.0f }, { "sfxP3", 0.4f }, { "sfxTone", 0.7f },
+            { "delayType", 3.0f }, { "delayTime", 300.0f }, { "delayFeedback", 0.3f }, { "delayMix", 0.18f },
+            { "reverbType", 0.0f }, { "reverbSize", 0.5f }, { "reverbDecay", 0.5f }, { "reverbMix", 0.18f } } },
+        { "Radio FX", {
+            { "hpfFreq", 150.0f }, { "c76In", 55.0f }, { "c76Ratio", 2.0f }, { "laPeak", 40.0f }, { "laGain", 20.0f },
+            { "sfxDry", 0.0f }, { "sfxRadio", 1.0f }, { "sfxRadioMix", 0.8f } } }
     };
     return presets;
 }

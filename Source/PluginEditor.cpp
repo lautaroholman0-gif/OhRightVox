@@ -83,7 +83,6 @@ OhRightVoxAudioProcessorEditor::OhRightVoxAudioProcessorEditor(OhRightVoxAudioPr
     setupKnob(laGain, laGainLabel, "GAIN", col::teal, true);
     setupKnob(laPeak, laPeakLabel, "PEAK REDUCTION", col::teal, true);
     setupKnob(delayTime, delayTimeLabel, "TIME", col::teal);
-    setupKnob(sfxAmount, sfxAmountLabel, "MIX", col::coral);
     setupKnob(sfxP2, sfxP2Label, "WIDTH", col::coral);
     setupKnob(sfxP3, sfxP3Label, "MOTION", col::coral);
     setupKnob(sfxTone, sfxToneLabel, "TONE", col::coral);
@@ -94,16 +93,28 @@ OhRightVoxAudioProcessorEditor::OhRightVoxAudioProcessorEditor(OhRightVoxAudioPr
     for (auto* k : { &delayLow, &delayHigh, &reverbLow, &reverbHigh })
         k->setTextBoxStyle(juce::Slider::TextBoxBelow, false, 62, 20);
     {
-        static const char* names[8] = { "DOUBLE", "CHORUS", "WIDE", "SLAP", "OCT UP", "OCT DOWN", "LO-FI", "TAPE" };
-        static const char* ids[8] = { "sfxDouble", "sfxChorus", "sfxWide", "sfxSlap", "sfxOctUp", "sfxOctDn", "sfxLofi", "sfxTape" };
-        for (int i = 0; i < 8; ++i)
+        static const char* names[7] = { "DOUBLE", "CHORUS", "WIDE", "SLAP", "LO-FI", "RADIO", "TAPE" };
+        static const char* ids[7] = { "sfxDouble", "sfxChorus", "sfxWide", "sfxSlap", "sfxLofi", "sfxRadio", "sfxTape" };
+        for (int i = 0; i < 7; ++i)
         {
             sfxBtn[i].setButtonText(names[i]);
             sfxBtn[i].setColour(juce::ToggleButton::tickColourId, col::coral);
             sfxBtn[i].setMouseCursor(juce::MouseCursor::PointingHandCursor);
             addAndMakeVisible(sfxBtn[i]);
             sfxBtnAttach[i] = std::make_unique<ButtonAttachment>(p.parameters, ids[i], sfxBtn[i]);
+
+            sfxMix[i].setSliderStyle(juce::Slider::LinearBar);
+            sfxMix[i].setTextBoxStyle(juce::Slider::NoTextBox, true, 0, 0);
+            sfxMix[i].setColour(juce::Slider::trackColourId, col::coral);
+            sfxMix[i].setMouseCursor(juce::MouseCursor::UpDownLeftRightResizeCursor);
+            addAndMakeVisible(sfxMix[i]);
+            sfxMixAttach[i] = std::make_unique<SliderAttachment>(p.parameters, juce::String(ids[i]) + "Mix", sfxMix[i]);
         }
+        sfxDry.setButtonText("ORIGINAL");
+        sfxDry.setColour(juce::ToggleButton::tickColourId, col::coral);
+        sfxDry.setMouseCursor(juce::MouseCursor::PointingHandCursor);
+        addAndMakeVisible(sfxDry);
+        sfxDryAttach = std::make_unique<ButtonAttachment>(p.parameters, "sfxDry", sfxDry);
     }
     for (auto* k : { &sfxP2, &sfxP3, &sfxTone, &gateThr, &gateRel, &gateAtk })
         k->setTextBoxStyle(juce::Slider::TextBoxBelow, false, 56, 22);
@@ -173,7 +184,6 @@ OhRightVoxAudioProcessorEditor::OhRightVoxAudioProcessorEditor(OhRightVoxAudioPr
     reverbDecayAttach = att("reverbDecay", reverbDecay);
     reverbMixAttach = att("reverbMix", reverbMix);
     deessAmountAttach = att("deessAmount", deessAmount);
-    sfxAmountAttach = att("sfxAmount", sfxAmount);
     sfxP2Attach = att("sfxP2", sfxP2);
     sfxP3Attach = att("sfxP3", sfxP3);
     sfxToneAttach = att("sfxTone", sfxTone);
@@ -211,7 +221,7 @@ OhRightVoxAudioProcessorEditor::OhRightVoxAudioProcessorEditor(OhRightVoxAudioPr
     fmt(reverbSize, pct, percent);
     fmt(reverbDecay, pct, percent);
     fmt(reverbMix, pct, percent);
-    fmt(sfxAmount, pct, percent);
+    for (auto& m : sfxMix) fmt(m, pct, percent);
     fmt(sfxP2, pct, percent);
     fmt(sfxP3, pct, percent);
     fmt(sfxTone, pct, percent);
@@ -460,8 +470,9 @@ void OhRightVoxAudioProcessorEditor::refreshModuleLook()
         delayTime.setVisible(!sync);  delayTimeLabel.setVisible(!sync);
         delayDiv.setVisible(sync);    delayDivLabel.setVisible(sync);
     }
-    apply(sfxOn.getToggleState(), { &sfxAmount, &sfxAmountLabel, &sfxP2, &sfxP2Label, &sfxP3, &sfxP3Label, &sfxTone, &sfxToneLabel,
-                                    &sfxBtn[0], &sfxBtn[1], &sfxBtn[2], &sfxBtn[3], &sfxBtn[4], &sfxBtn[5], &sfxBtn[6], &sfxBtn[7] });
+    apply(sfxOn.getToggleState(), { &sfxP2, &sfxP2Label, &sfxP3, &sfxP3Label, &sfxTone, &sfxToneLabel, &sfxDry,
+                                    &sfxBtn[0], &sfxBtn[1], &sfxBtn[2], &sfxBtn[3], &sfxBtn[4], &sfxBtn[5], &sfxBtn[6],
+                                    &sfxMix[0], &sfxMix[1], &sfxMix[2], &sfxMix[3], &sfxMix[4], &sfxMix[5], &sfxMix[6] });
     apply(delayOn.getToggleState(), { &delayTime, &delayTimeLabel, &delayDiv, &delayDivLabel, &delayFeedback, &delayFeedbackLabel,
                                       &delayMix, &delayMixLabel, &delayTypeList, &delaySync,
                                       &delayLow, &delayLowLabel, &delayHigh, &delayHighLabel });
@@ -746,18 +757,24 @@ void OhRightVoxAudioProcessorEditor::resized()
     {
         const auto m = sfxRect;
         sfxOn.setBounds(m.getX() + 6, m.getY() + 7, 28, 28);
-        const int bw = (m.getWidth() - 20) / 2;
-        for (int i = 0; i < 8; ++i)
-            sfxBtn[i].setBounds(m.getX() + 8 + (i % 2) * (bw + 4), m.getY() + 44 + (i / 2) * 32, bw, 28);
+        sfxDry.setBounds(m.getX() + 8, m.getY() + 44, m.getWidth() - 16, 26);
+        const int rowH = 34 + ex / 14;
+        for (int i = 0; i < 7; ++i)
+        {
+            const int y = m.getY() + 78 + i * rowH;
+            sfxBtn[i].setBounds(m.getX() + 8, y, 62, 28);
+            sfxMix[i].setBounds(m.getX() + 74, y, m.getWidth() - 82, 28);
+        }
+        const int yk = m.getY() + 78 + 7 * rowH + 6;
+        const int avail = m.getBottom() - 6 - yk;
+        const int knobH = juce::jmax(60, (avail - 36) / 2);
         const int kw = (m.getWidth() - 12) / 2;
-        sfxAmountLabel.setBounds(m.getX() + 8, m.getY() + 178, m.getWidth() - 16, 14);
-        sfxAmount.setBounds(m.getX() + 8, m.getY() + 192, m.getWidth() - 16, 126 + ex / 3);
-        sfxP2Label.setBounds(m.getX() + 6, m.getY() + 326 + ex / 3, kw, 14);
-        sfxP3Label.setBounds(m.getX() + 6 + kw, m.getY() + 326 + ex / 3, kw, 14);
-        sfxP2.setBounds(m.getX() + 6, m.getY() + 340 + ex / 3, kw, 108 + ex / 3);
-        sfxP3.setBounds(m.getX() + 6 + kw, m.getY() + 340 + ex / 3, kw, 108 + ex / 3);
-        sfxToneLabel.setBounds(m.getX() + 8, m.getY() + 456 + 2 * (ex / 3), m.getWidth() - 16, 14);
-        sfxTone.setBounds(m.getX() + 8, m.getY() + 470 + 2 * (ex / 3), m.getWidth() - 16, 120 + ex - 2 * (ex / 3));
+        sfxP2Label.setBounds(m.getX() + 6, yk, kw, 14);
+        sfxP3Label.setBounds(m.getX() + 6 + kw, yk, kw, 14);
+        sfxP2.setBounds(m.getX() + 6, yk + 14, kw, knobH);
+        sfxP3.setBounds(m.getX() + 6 + kw, yk + 14, kw, knobH);
+        sfxToneLabel.setBounds(m.getX() + 8, yk + 18 + knobH, m.getWidth() - 16, 14);
+        sfxTone.setBounds(m.getX() + 8, yk + 32 + knobH, m.getWidth() - 16, knobH);
     }
 
     // DELAY
