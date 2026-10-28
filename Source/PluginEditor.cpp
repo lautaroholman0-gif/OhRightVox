@@ -33,12 +33,18 @@ OhRightVoxAudioProcessorEditor::OhRightVoxAudioProcessorEditor(OhRightVoxAudioPr
       reverbTypeList(p, "reverbType", juce::StringArray { "Plate", "Hall", "Room", "Ambience" }, col::magenta),
       pultLowFreqButtons(p, "pultLowFreq", juce::StringArray { "20", "30", "60", "100" }, col::amber, false, 11.0f),
       pultHiFreqButtons(p, "pultHiFreq", juce::StringArray { "3k", "4k", "5k", "8k", "10k", "12k", "16k" }, col::amber, false, 10.0f),
-      pultAttFreqButtons(p, "pultAttFreq", juce::StringArray { "5k", "10k", "20k" }, col::amber, false, 11.0f)
+      pultAttFreqButtons(p, "pultAttFreq", juce::StringArray { "5k", "10k", "20k" }, col::amber, false, 11.0f),
+      vtLoCutFB(p, "vtLoCutF", juce::StringArray { "30", "40", "100", "400" }, col::coral, false, 10.0f),
+      vtLoBoostFB(p, "vtLoBoostF", juce::StringArray { "20", "40", "60", "100", "140" }, col::coral, false, 10.0f),
+      vtMidFB(p, "vtMidF", juce::StringArray { "200", "300", "400", "500", "600", "700", "1.5k", "3k" }, col::coral, false, 8.5f),
+      vtHiBoostFB(p, "vtHiBoostF", juce::StringArray { "4k", "5k", "8k", "10k", "12k", "16k" }, col::coral, false, 10.0f),
+      vtHiCutFB(p, "vtHiCutF", juce::StringArray { "1.7k", "4k", "10k", "28k" }, col::coral, false, 10.0f)
 {
     setLookAndFeel(&lnf);
 
     setupPower(c76On, col::teal);
     setupPower(densOn, col::magenta);
+    setupPower(vtOn, col::coral);
     setupPower(laOn, col::teal);
     setupPower(deessOn, col::amber);
     setupPower(pultOn, col::amber);
@@ -93,6 +99,14 @@ OhRightVoxAudioProcessorEditor::OhRightVoxAudioProcessorEditor(OhRightVoxAudioPr
     setupKnob(sfxTone, sfxToneLabel, "TONE", col::coral);
     setupKnob(delayLow, delayLowLabel, "LOW CUT", col::teal);
     setupKnob(delayDuck, delayDuckLabel, "DUCK", col::teal);
+    setupKnob(vtLoCut, vtLoCutLabel, "LOW CUT", col::coral);
+    setupKnob(vtLoBoost, vtLoBoostLabel, "LOW BOOST", col::coral);
+    setupKnob(vtMid, vtMidLabel, "MID CUT", col::coral);
+    setupKnob(vtHiBoost, vtHiBoostLabel, "HIGH BOOST", col::coral);
+    setupKnob(vtHfQ, vtHfQLabel, "HF Q", col::coral);
+    setupKnob(vtHiCut, vtHiCutLabel, "HIGH CUT", col::coral);
+    setupKnob(vtIn, vtInLabel, "INPUT LEVEL", col::coral);
+    for (auto* b : { &vtLoCutFB, &vtLoBoostFB, &vtMidFB, &vtHiBoostFB, &vtHiCutFB }) addAndMakeVisible(*b);
     setupKnob(densDepth, densDepthLabel, "DEPTH", col::magenta);
     setupKnob(densTime, densTimeLabel, "TIME", col::magenta);
     setupKnob(densMix, densMixLabel, "MIX", col::magenta);
@@ -174,8 +188,16 @@ OhRightVoxAudioProcessorEditor::OhRightVoxAudioProcessorEditor(OhRightVoxAudioPr
     delaySyncAttach = std::make_unique<ButtonAttachment>(st, "delaySync", delaySync);
     pultOnAttach = std::make_unique<ButtonAttachment>(st, "pultOn", pultOn);
     densOnAttach = std::make_unique<ButtonAttachment>(st, "densOn", densOn);
+    vtOnAttach = std::make_unique<ButtonAttachment>(st, "vtOn", vtOn);
     eqColorAttach = std::make_unique<ButtonAttachment>(st, "eqColor", eqColor);
     auto att = [&st](const char* id, juce::Slider& s) { return std::make_unique<SliderAttachment>(st, id, s); };
+    vtLoCutAttach = att("vtLoCut", vtLoCut);
+    vtLoBoostAttach = att("vtLoBoost", vtLoBoost);
+    vtMidAttach = att("vtMid", vtMid);
+    vtHiBoostAttach = att("vtHiBoost", vtHiBoost);
+    vtHfQAttach = att("vtHfQ", vtHfQ);
+    vtHiCutAttach = att("vtHiCut", vtHiCut);
+    vtInAttach = att("vtIn", vtIn);
     delayDuckAttach = att("delayDuck", delayDuck);
     densDepthAttach = att("densDepth", densDepth);
     densTimeAttach = att("densTime", densTime);
@@ -214,6 +236,12 @@ OhRightVoxAudioProcessorEditor::OhRightVoxAudioProcessorEditor(OhRightVoxAudioPr
     pultHiAttenAttach = att("pultHiAtten", pultHiAtten);
 
     // textos de los valores (después de los attachments, que si no los pisan)
+    for (auto* k : { &vtLoCut, &vtMid, &vtHiCut })
+        fmt(*k, [](double v) { return (v < 0.05 ? juce::String() : juce::String("-")) + juce::String(v, 1) + " dB"; }, plain);
+    for (auto* k : { &vtLoBoost, &vtHiBoost })
+        fmt(*k, [](double v) { return (v < 0.05 ? juce::String() : juce::String("+")) + juce::String(v, 1) + " dB"; }, plain);
+    fmt(vtHfQ, [](double v) { return juce::String(v, 2); }, plain);
+    fmt(vtIn, [](double v) { return (v > 0 ? "+" : "") + juce::String(v, 1) + " dB"; }, plain);
     for (auto* k : { &delayDuck, &densDepth, &densTime, &densMix })
         fmt(*k, [](double v) { return juce::String(juce::roundToInt(v)) + " %"; }, plain);
     fmt(inGain, dB1, plain);
@@ -258,7 +286,7 @@ OhRightVoxAudioProcessorEditor::OhRightVoxAudioProcessorEditor(OhRightVoxAudioPr
     eqGraph.onSelect = [this](int i) { selectEqNode(i); };
     selectEqNode(2);
 
-    for (auto* b : { &gateBypass, &densOn, &c76On, &laOn, &deessOn, &pultOn, &delayOn, &reverbOn, &delaySync, &sfxOn })
+    for (auto* b : { &gateBypass, &vtOn, &densOn, &c76On, &laOn, &deessOn, &pultOn, &delayOn, &reverbOn, &delaySync, &sfxOn })
         b->onClick = [this] { refreshModuleLook(); repaint(); };
 
     // barra de presets
@@ -293,6 +321,16 @@ OhRightVoxAudioProcessorEditor::OhRightVoxAudioProcessorEditor(OhRightVoxAudioPr
         scaleBox.setMouseCursor(juce::MouseCursor::PointingHandCursor);
         const auto scaleFile = audioProcessor.presetFolder().getParentDirectory().getChildFile("ui_scale.txt");
         int sel = 1;
+        {
+            // primera vez: elegir el tamaño más grande que entre en la pantalla
+            const auto* disp = juce::Desktop::getInstance().getDisplays().getPrimaryDisplay();
+            if (disp != nullptr)
+                for (int i = 0; i < 5; ++i)
+                {
+                    sel = i + 1;
+                    if (1844.0f * scales[i] <= (float) disp->userArea.getWidth() - 40.0f) break;
+                }
+        }
         if (scaleFile.existsAsFile())
         {
             const float saved = scaleFile.loadFileAsString().trim().getFloatValue();
@@ -316,7 +354,7 @@ OhRightVoxAudioProcessorEditor::OhRightVoxAudioProcessorEditor(OhRightVoxAudioPr
     updateLicenseButton();
 
     refreshModuleLook();
-    setSize(1664, 732);
+    setSize(1844, 732);
     setScaleFactor(scales[juce::jlimit(0, 4, scaleBox.getSelectedId() - 1)]);
     startTimerHz(30);
 }
@@ -554,6 +592,9 @@ void OhRightVoxAudioProcessorEditor::refreshModuleLook()
         for (auto* c : comps) c->setAlpha(on ? 1.0f : 0.40f);
     };
     apply(!gateBypass.getToggleState(), { &gateGraph, &gateThr, &gateThrLabel, &gateRel, &gateRelLabel, &gateAtk, &gateAtkLabel });
+    apply(vtOn.getToggleState(), { &vtLoCut, &vtLoCutLabel, &vtLoBoost, &vtLoBoostLabel, &vtMid, &vtMidLabel, &vtHiBoost, &vtHiBoostLabel,
+                                   &vtHfQ, &vtHfQLabel, &vtHiCut, &vtHiCutLabel, &vtIn, &vtInLabel,
+                                   &vtLoCutFB, &vtLoBoostFB, &vtMidFB, &vtHiBoostFB, &vtHiCutFB });
     apply(densOn.getToggleState(), { &densDepth, &densDepthLabel, &densTime, &densTimeLabel, &densMix, &densMixLabel });
     apply(c76On.getToggleState(), { &vu1176, &c76In, &c76InLabel, &c76Out, &c76OutLabel, &c76Atk, &c76AtkLabel, &c76Rel, &c76RelLabel, &ratioButtons });
     {
@@ -658,7 +699,7 @@ void OhRightVoxAudioProcessorEditor::paint(juce::Graphics& g)
         g.drawRoundedRectangle(r.reduced(0.5f), 8.0f, 1.0f);
     };
 
-    for (auto* r : { &inputRect, &gateRect, &eqRect, &deessRect, &fetRect, &densRect, &delayRect, &reverbRect, &pultRect, &sfxRect, &outputRect })
+    for (auto* r : { &inputRect, &gateRect, &eqRect, &deessRect, &fetRect, &vtRect, &densRect, &delayRect, &reverbRect, &pultRect, &sfxRect, &outputRect })
         panel(*r, false);
     panel(optoRect, true);
 
@@ -684,6 +725,7 @@ void OhRightVoxAudioProcessorEditor::paint(juce::Graphics& g)
     g.drawText("NOISE GATE", gateRect.getX() + 14, gateRect.getY() + 6, 150, 26, juce::Justification::centredLeft);
     titleC(eqRect, "PARAMETRIC EQ", col::text);
     titleP(fetRect, "FET-76", "COMPRESSOR", c76On.getToggleState() ? col::text : col::off, subCol);
+    titleP(vtRect, "TUBE-5 EQ", "", vtOn.getToggleState() ? col::text : col::off, subCol);
     titleP(densRect, "DENSITY", "MULTIBAND", densOn.getToggleState() ? col::text : col::off, subCol);
     titleP(optoRect, "OPTO-2A", "COMPRESSOR", laOn.getToggleState() ? col::ink : juce::Colour(0xff7a828a), juce::Colour(0xff5d656d));
     titleP(deessRect, "DE-ESSER", "", deessOn.getToggleState() ? col::text : col::off, subCol);
@@ -719,9 +761,9 @@ void OhRightVoxAudioProcessorEditor::resized()
 {
     const int margin = 8, gap = 4, top = 58, h = getHeight() - top - 8;
     const int ex = juce::jmax(0, h - 606);   // espacio extra al agrandar la ventana
-    const int widths[10] = { 104, 380, 112, 168, 112, 160, 176, 136, 184, 80 };
-    int xs[10]; int x = margin;
-    for (int i = 0; i < 10; ++i) { xs[i] = x; x += widths[i] + gap; }
+    const int widths[11] = { 104, 380, 112, 168, 176, 176, 112, 160, 136, 184, 80 };
+    int xs[11]; int x = margin;
+    for (int i = 0; i < 11; ++i) { xs[i] = x; x += widths[i] + gap; }
 
     inputRect = { xs[0], top, widths[0], h };
     const int gateH = 130;
@@ -729,14 +771,15 @@ void OhRightVoxAudioProcessorEditor::resized()
     eqRect = { xs[1], top + gateH + 4, widths[1], h - gateH - 4 };
     deessRect = { xs[2], top, widths[2], h };
     fetRect = { xs[3], top, widths[3], h };
-    densRect = { xs[4], top, widths[4], h };
-    optoRect = { xs[5], top, widths[5], h };
-    pultRect = { xs[6], top, widths[6], h };
-    sfxRect = { xs[7], top, widths[7], h };
+    pultRect = { xs[4], top, widths[4], h };
+    vtRect = { xs[5], top, widths[5], h };
+    densRect = { xs[6], top, widths[6], h };
+    optoRect = { xs[7], top, widths[7], h };
+    sfxRect = { xs[8], top, widths[8], h };
     const int dH = (h - 6) / 2;
-    delayRect = { xs[8], top, widths[8], dH };
-    reverbRect = { xs[8], top + dH + 6, widths[8], h - dH - 6 };
-    outputRect = { xs[9], top, widths[9], h };
+    delayRect = { xs[9], top, widths[9], dH };
+    reverbRect = { xs[9], top + dH + 6, widths[9], h - dH - 6 };
+    outputRect = { xs[10], top, widths[10], h };
 
     scaleBox.setBounds(168, 10, 120, 32);
     licenseButton.setBounds(296, 10, 150, 32);
@@ -818,6 +861,32 @@ void OhRightVoxAudioProcessorEditor::resized()
         }
         ratioLabel.setBounds(m.getX() + 10, m.getY() + 526 + ex, m.getWidth() - 20, 14);
         ratioButtons.setBounds(m.getX() + 10, m.getY() + 542 + ex, m.getWidth() - 20, 44);
+    }
+
+    // TUBE-5 EQ
+    {
+        const auto m = vtRect;
+        vtOn.setBounds(m.getX() + 8, m.getY() + 7, 28, 28);
+        orv::ChoiceButtons* fb[5] = { &vtLoCutFB, &vtLoBoostFB, &vtMidFB, &vtHiBoostFB, &vtHiCutFB };
+        juce::Slider* ks[5] = { &vtLoCut, &vtLoBoost, &vtMid, &vtHiBoost, &vtHiCut };
+        juce::Label* ls[5] = { &vtLoCutLabel, &vtLoBoostLabel, &vtMidLabel, &vtHiBoostLabel, &vtHiCutLabel };
+        const int secH = (m.getHeight() - 46) / 5;
+        const int kw = (m.getWidth() - 12) / 2;
+        for (int i = 0; i < 5; ++i)
+        {
+            const int y = m.getY() + 42 + i * secH;
+            fb[i]->setBounds(m.getX() + 8, y, m.getWidth() - 16, 22);
+            ls[i]->setBounds(m.getX() + 6, y + 26, kw, 14);
+            ks[i]->setBounds(m.getX() + 6, y + 40, kw, secH - 44);
+        }
+        {
+            const int y = m.getY() + 42 + 3 * secH;     // HF Q junto a HIGH BOOST
+            vtHfQLabel.setBounds(m.getX() + 6 + kw, y + 26, kw, 14);
+            vtHfQ.setBounds(m.getX() + 6 + kw, y + 40, kw, secH - 44);
+            const int y2 = m.getY() + 42 + 4 * secH;    // INPUT LEVEL junto a HIGH CUT
+            vtInLabel.setBounds(m.getX() + 6 + kw, y2 + 26, kw, 14);
+            vtIn.setBounds(m.getX() + 6 + kw, y2 + 40, kw, secH - 44);
+        }
     }
 
     // DENSITY

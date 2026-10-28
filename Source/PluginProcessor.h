@@ -122,6 +122,7 @@ private:
     using Filter = juce::dsp::IIR::Filter<float>;
     void updateEq(const float (&v)[19]);
     void updatePultec(const orvdsp::PultecSettings&);
+    void updateVt(const float (&v)[11]);
 
     juce::dsp::Reverb reverb;
     juce::AudioBuffer<float> reverbBuf;
@@ -136,7 +137,11 @@ private:
     Filter hpf[2], low[2], mid[2], hiMid[2], high[2], loMid[2], pres[2];
     float eqCache[19] = {};
     float state1176 = 0.0f, stF1176 = 0.0f, stS1176 = 0.0f, stateLA = 0.0f;   // reducción de ganancia actual (dB)
-    orvdsp::AdaaTanh adaaFet[2], adaaRadio, adaaTape[2], adaaColor[2];
+    orvdsp::AdaaTanh adaaFet[2], adaaRadio, adaaTape[2], adaaColor[2], adaaVt[2];
+
+    // TUBE-5 EQ (estilo VT-5: low cut, low boost, mid cut, high boost con Q, high cut)
+    Filter vtLoCut[2], vtLoBoost[2], vtMid[2], vtHiBoost[2], vtHiCut[2];
+    float vtCache[11] = {};
 
     // DENSITY (multibanda, compresión hacia arriba y hacia abajo)
     juce::dsp::LinkwitzRileyFilter<float> dLp1, dHp1, dLp2, dHp2, dAp2;

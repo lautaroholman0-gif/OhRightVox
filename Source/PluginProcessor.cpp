@@ -129,6 +129,20 @@ juce::AudioProcessorValueTreeState::ParameterLayout OhRightVoxAudioProcessor::cr
     layout.add(std::make_unique<APF>("densTime", "Density Time", juce::NormalisableRange<float>(0.0f, 100.0f, 0.1f), 50.0f));
     layout.add(std::make_unique<APF>("densMix", "Density Mix", juce::NormalisableRange<float>(0.0f, 100.0f, 0.1f), 3.0f));
     layout.add(std::make_unique<APB>("eqColor", "EQ Color", false));
+    // TUBE-5 EQ
+    layout.add(std::make_unique<APB>("vtOn", "Tube-5 On", false));
+    layout.add(std::make_unique<APC>("vtLoCutF", "Tube-5 Low Cut Freq", juce::StringArray { "30", "40", "100", "400" }, 1));
+    layout.add(std::make_unique<APF>("vtLoCut", "Tube-5 Low Cut", juce::NormalisableRange<float>(0.0f, 18.0f, 0.1f), 0.0f));
+    layout.add(std::make_unique<APC>("vtLoBoostF", "Tube-5 Low Boost Freq", juce::StringArray { "20", "40", "60", "100", "140" }, 4));
+    layout.add(std::make_unique<APF>("vtLoBoost", "Tube-5 Low Boost", juce::NormalisableRange<float>(0.0f, 16.0f, 0.1f), 0.0f));
+    layout.add(std::make_unique<APC>("vtMidF", "Tube-5 Mid Cut Freq", juce::StringArray { "200", "300", "400", "500", "600", "700", "1.5k", "3k" }, 0));
+    layout.add(std::make_unique<APF>("vtMid", "Tube-5 Mid Cut", juce::NormalisableRange<float>(0.0f, 16.0f, 0.1f), 0.0f));
+    layout.add(std::make_unique<APC>("vtHiBoostF", "Tube-5 High Boost Freq", juce::StringArray { "4k", "5k", "8k", "10k", "12k", "16k" }, 4));
+    layout.add(std::make_unique<APF>("vtHiBoost", "Tube-5 High Boost", juce::NormalisableRange<float>(0.0f, 14.0f, 0.1f), 0.0f));
+    layout.add(std::make_unique<APF>("vtHfQ", "Tube-5 HF Q", juce::NormalisableRange<float>(0.6f, 1.7f, 0.01f), 0.8f));
+    layout.add(std::make_unique<APC>("vtHiCutF", "Tube-5 High Cut Freq", juce::StringArray { "1.7k", "4k", "10k", "28k" }, 1));
+    layout.add(std::make_unique<APF>("vtHiCut", "Tube-5 High Cut", juce::NormalisableRange<float>(0.0f, 14.0f, 0.1f), 0.0f));
+    layout.add(std::make_unique<APF>("vtIn", "Tube-5 Input Level", juce::NormalisableRange<float>(-9.0f, 9.0f, 0.1f), 0.0f));
     layout.add(std::make_unique<APF>("delayDuck", "Delay Duck", juce::NormalisableRange<float>(0.0f, 100.0f, 0.1f), 0.0f));
     return layout;
 }
@@ -154,6 +168,9 @@ void OhRightVoxAudioProcessor::prepareToPlay(double sampleRate, int samplesPerBl
         for (auto& a : adaaFet) a.reset();
         for (auto& a : adaaTape) a.reset();
         for (auto& a : adaaColor) a.reset();
+        for (auto& a : adaaVt) a.reset();
+        for (int c = 0; c < 2; ++c) { vtLoCut[c].reset(); vtLoBoost[c].reset(); vtMid[c].reset(); vtHiBoost[c].reset(); vtHiCut[c].reset(); }
+        for (auto& v : vtCache) v = -1.0e9f;
         adaaRadio.reset();
     }
     for (int c = 0; c < 2; ++c)
@@ -223,6 +240,29 @@ void OhRightVoxAudioProcessor::updateEq(const float (&v)[19])
         *mid[c].coefficients = *cMid;   *hiMid[c].coefficients = *cHiM;
         *high[c].coefficients = *cHigh;
         *loMid[c].coefficients = *cLoM; *pres[c].coefficients = *cPres;
+    }
+}
+
+void OhRightVoxAudioProcessor::updateVt(const float (&v)[11])
+{
+    bool changed = false;
+    for (int i = 0; i < 11; ++i)
+        if (std::abs(v[i] - vtCache[i]) > 1.0e-6f) changed = true;
+    if (! changed) return;
+    for (int i = 0; i < 11; ++i) vtCache[i] = v[i];
+    using C = juce::dsp::IIR::Coefficients<float>;
+    const double sr = currentSampleRate;
+    const float nyq = (float) (0.45 * sr);
+    auto g = [](float db) { return juce::Decibels::decibelsToGain(db); };
+    auto c1 = C::makeLowShelf(sr, juce::jmin(v[0], nyq), 0.6f, g(-v[1]));
+    auto c2 = C::makeLowShelf(sr, juce::jmin(v[2], nyq), 0.6f, g(v[3]));
+    auto c3 = C::makePeakFilter(sr, juce::jmin(v[4], nyq), 0.8f, g(-v[5]));
+    auto c4 = C::makePeakFilter(sr, juce::jmin(v[6], nyq), v[8], g(v[7]));
+    auto c5 = C::makeHighShelf(sr, juce::jmin(v[9], nyq), 0.6f, g(-v[10]));
+    for (int c = 0; c < 2; ++c)
+    {
+        *vtLoCut[c].coefficients = *c1;   *vtLoBoost[c].coefficients = *c2;  *vtMid[c].coefficients = *c3;
+        *vtHiBoost[c].coefficients = *c4; *vtHiCut[c].coefficients = *c5;
     }
 }
 
@@ -353,6 +393,24 @@ void OhRightVoxAudioProcessor::processBlock(juce::AudioBuffer<float>& buffer, ju
     const float densRel = std::exp(-1.0f / ((0.03f + 0.27f * densT) * sr));
     const float densSm = std::exp(-1.0f / (0.002f * sr));
     const bool eqColorOn = P("eqColor") > 0.5f;
+
+    // TUBE-5 EQ (después del DENSITY, antes del OPTO)
+    const bool vtOn = P("vtOn") > 0.5f;
+    float vtGainIn = 1.0f;
+    if (vtOn)
+    {
+        static const float lcF[4] = { 30.0f, 40.0f, 100.0f, 400.0f };
+        static const float lbF[5] = { 20.0f, 40.0f, 60.0f, 100.0f, 140.0f };
+        static const float mF[8] = { 200.0f, 300.0f, 400.0f, 500.0f, 600.0f, 700.0f, 1500.0f, 3000.0f };
+        static const float hbF[6] = { 4000.0f, 5000.0f, 8000.0f, 10000.0f, 12000.0f, 16000.0f };
+        static const float hcF[4] = { 1700.0f, 4000.0f, 10000.0f, 28000.0f };
+        auto idx = [&](const char* id, int n) { return juce::jlimit(0, n - 1, juce::roundToInt(P(id))); };
+        const float vv[11] = { lcF[idx("vtLoCutF", 4)], P("vtLoCut"), lbF[idx("vtLoBoostF", 5)], P("vtLoBoost"),
+                               mF[idx("vtMidF", 8)], P("vtMid"), hbF[idx("vtHiBoostF", 6)], P("vtHiBoost"), P("vtHfQ"),
+                               hcF[idx("vtHiCutF", 4)], P("vtHiCut") };
+        updateVt(vv);
+        vtGainIn = juce::Decibels::decibelsToGain(P("vtIn"));
+    }
     const float duckAmt = P("delayDuck") * 0.01f;
     const float duckDet = std::exp(-1.0f / (0.05f * sr));
     const float duckAtk = std::exp(-1.0f / (0.015f * sr));
@@ -531,6 +589,19 @@ void OhRightVoxAudioProcessor::processBlock(juce::AudioBuffer<float>& buffer, ju
         }
         else state1176 = stF1176 = stS1176 = 0.0f;
 
+        if (pultOn)
+        {
+            for (int c = 0; c < numCh; ++c)
+            {
+                float x = s[c];
+                x = pLowB[c].processSample(x);
+                x = pLowA[c].processSample(x);
+                x = pHiB[c].processSample(x);
+                x = pHiA[c].processSample(x);
+                s[c] = x;
+            }
+        }
+
         if (densOn)
         {
             float b[3][2] = {};
@@ -561,6 +632,22 @@ void OhRightVoxAudioProcessor::processBlock(juce::AudioBuffer<float>& buffer, ju
         }
         else { for (auto& v : dGainDb) v = 0.0f; for (auto& v : dEnv) v = 0.0f; }
 
+        if (vtOn)
+        {
+            for (int c = 0; c < numCh; ++c)
+            {
+                // válvula: más INPUT LEVEL = más calor (saturación suave con armónicos pares, ADAA)
+                float x = s[c] * vtGainIn;
+                x = (adaaVt[c].process(x * 1.2f + 0.12f) - 0.11943f) / 1.2f;
+                x = vtLoCut[c].processSample(x);
+                x = vtLoBoost[c].processSample(x);
+                x = vtMid[c].processSample(x);
+                x = vtHiBoost[c].processSample(x);
+                x = vtHiCut[c].processSample(x);
+                s[c] = x;
+            }
+        }
+
         if (laOn)
         {
             float pk = std::abs(s[0]);
@@ -586,19 +673,6 @@ void OhRightVoxAudioProcessor::processBlock(juce::AudioBuffer<float>& buffer, ju
             maxGrLA = juce::jmax(maxGrLA, stateLA);
         }
         else stateLA = 0.0f;
-
-        if (pultOn)
-        {
-            for (int c = 0; c < numCh; ++c)
-            {
-                float x = s[c];
-                x = pLowB[c].processSample(x);
-                x = pLowA[c].processSample(x);
-                x = pHiB[c].processSample(x);
-                x = pHiA[c].processSample(x);
-                s[c] = x;
-            }
-        }
 
         // SFX
         if (sfxActive && (anySfx || ! sfxDryOn))
