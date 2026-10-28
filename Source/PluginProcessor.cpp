@@ -143,6 +143,7 @@ juce::AudioProcessorValueTreeState::ParameterLayout OhRightVoxAudioProcessor::cr
     layout.add(std::make_unique<APF>("vtHiCut", "Tube-5 High Cut", juce::NormalisableRange<float>(0.0f, 14.0f, 0.1f), 0.0f));
     layout.add(std::make_unique<APF>("vtIn", "Tube-5 Input Level", juce::NormalisableRange<float>(-9.0f, 9.0f, 0.1f), 0.0f));
     layout.add(std::make_unique<APF>("delayDuck", "Delay Duck", juce::NormalisableRange<float>(0.0f, 100.0f, 0.1f), 0.0f));
+    layout.add(std::make_unique<APB>("bypass", "Bypass", false));
     return layout;
 }
 
@@ -297,6 +298,12 @@ void OhRightVoxAudioProcessor::processBlock(juce::AudioBuffer<float>& buffer, ju
     auto P = [this](const char* id) { return parameters.getRawParameterValue(id)->load(); };
     const float sr = (float) currentSampleRate;
     const float twoPi = juce::MathConstants<float>::twoPi;
+
+    // BYPASS total: se guarda la señal de entrada y al final se mezcla suave (sin clics)
+    const bool bypassed = P("bypass") > 0.5f;
+    if (dryBuf.getNumChannels() < numCh || dryBuf.getNumSamples() < numSamples)
+        dryBuf.setSize(2, juce::jmax(numSamples, 2048), false, false, true);
+    for (int c = 0; c < numCh; ++c) dryBuf.copyFrom(c, 0, buffer, c, 0, numSamples);
 
     const float inGainLin = juce::Decibels::decibelsToGain(P("inGain"));
 
@@ -950,6 +957,21 @@ void OhRightVoxAudioProcessor::processBlock(juce::AudioBuffer<float>& buffer, ju
     spectrumWrite.store(specW, std::memory_order_release);
 
     buffer.applyGain(juce::Decibels::decibelsToGain(P("output")));
+
+    {
+        const float kB = 1.0f - std::exp(-1.0f / (0.015f * sr));
+        const float tgt = bypassed ? 0.0f : 1.0f;
+        for (int n = 0; n < numSamples; ++n)
+        {
+            bypassMix += kB * (tgt - bypassMix);
+            if (bypassMix > 0.9999f && tgt == 1.0f) { bypassMix = 1.0f; continue; }
+            for (int c = 0; c < numCh; ++c)
+            {
+                float* d = buffer.getWritePointer(c);
+                d[n] = d[n] * bypassMix + dryBuf.getReadPointer(c)[n] * (1.0f - bypassMix);
+            }
+        }
+    }
 
     // SOLO de un punto del EQ
     if (soloIdx >= 0)

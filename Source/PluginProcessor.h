@@ -73,6 +73,7 @@ public:
     void prepareToPlay(double sampleRate, int samplesPerBlock) override;
     void releaseResources() override;
     bool isBusesLayoutSupported(const BusesLayout& layouts) const override;
+    juce::AudioProcessorParameter* getBypassParameter() const override { return parameters.getParameter("bypass"); }
     void processBlock(juce::AudioBuffer<float>&, juce::MidiBuffer&) override;
 
     juce::AudioProcessorEditor* createEditor() override;
@@ -166,6 +167,8 @@ private:
     // de-esser
     int64_t demoSamples = 0;
     float demoGain = 1.0f;
+    juce::AudioBuffer<float> dryBuf;   // copia de la señal de entrada para el BYPASS total
+    float bypassMix = 1.0f;            // 1 = procesado, 0 = bypass (cambia suave)
     std::vector<float> listenBuf[2];
     std::vector<float> eqSoloBuf[2];
     Filter soloF[2];

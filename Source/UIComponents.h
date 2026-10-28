@@ -306,13 +306,13 @@ namespace orv
                 return;
             }
 
-            const auto colour = on ? accent : col::off;
+            const auto colour = on ? juce::Colour (0xff9061ff) : juce::Colour (0xff7d7d89);   // todos los botones de encendido: gris / violeta fuerte
             auto r = b.getLocalBounds().toFloat().reduced (3.0f);
             const auto c = r.getCentre();
             const float rad = juce::jmin (r.getWidth(), r.getHeight()) * 0.5f;
             if (on)
             {
-                g.setColour (accent.withAlpha (0.18f));
+                g.setColour (colour.withAlpha (0.20f));
                 g.fillEllipse (c.x - rad, c.y - rad, rad * 2.0f, rad * 2.0f);
             }
             juce::Path p;

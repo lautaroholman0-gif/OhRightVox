@@ -36,6 +36,11 @@ OhRightVoxAudioProcessorEditor::OhRightVoxAudioProcessorEditor(OhRightVoxAudioPr
 {
     setLookAndFeel(&lnf);
 
+    bypassAll.setButtonText("BYPASS");
+    bypassAll.setColour(juce::ToggleButton::tickColourId, juce::Colour(0xff9061ff));
+    bypassAll.setMouseCursor(juce::MouseCursor::PointingHandCursor);
+    addAndMakeVisible(bypassAll);
+    bypassAllAttach = std::make_unique<juce::AudioProcessorValueTreeState::ButtonAttachment>(audioProcessor.parameters, "bypass", bypassAll);
     setupPower(c76On, col::teal);
     setupPower(densOn, col::magenta);
     setupPower(vtOn, col::amber);
@@ -706,11 +711,15 @@ void OhRightVoxAudioProcessorEditor::loadBarFrames()
     const int w = sheet.getWidth(), h = 52, n = sheet.getHeight() / h;
     for (int f = 0; f < n; ++f)
     {
-        juce::Image im(juce::Image::SingleChannel, w, h, true);
+        juce::Image im(juce::Image::SingleChannel, w * 2, h, true);   // cuadro + su espejo, ya armado (dibujar es barato)
         juce::Image::BitmapData dst(im, juce::Image::BitmapData::writeOnly);
         for (int y = 0; y < h; ++y)
             for (int x = 0; x < w; ++x)
-                dst.setPixelColour(x, y, juce::Colour::fromRGBA(0, 0, 0, sheet.getPixelAt(x, f * h + y).getRed()));
+            {
+                const auto c = juce::Colour::fromRGBA(0, 0, 0, sheet.getPixelAt(x, f * h + y).getRed());
+                dst.setPixelColour(x, y, c);
+                dst.setPixelColour(2 * w - 1 - x, y, c);
+            }
         barFrames.push_back(im);
     }
 }
@@ -722,7 +731,7 @@ void OhRightVoxAudioProcessorEditor::mouseDoubleClick(const juce::MouseEvent& e)
 
 void OhRightVoxAudioProcessorEditor::timerCallback()
 {
-    if (barAnim && ! barFrames.empty() && isShowing() && ++barTick >= 2)
+    if (barAnim && ! barFrames.empty() && isShowing() && ++barTick >= 4)
     {
         barTick = 0;
         barFrame = (barFrame + 1) % (int) barFrames.size();
@@ -777,11 +786,8 @@ void OhRightVoxAudioProcessorEditor::paint(juce::Graphics& g)
     {
         g.setColour(juce::Colour(0xffb897ff));
         const auto& fr = barFrames[(size_t) barFrame];
-        for (int x = 0, k = 0; x < getWidth(); x += fr.getWidth(), ++k)
-        {
-            if (k % 2 == 0) g.drawImageAt(fr, x, 0, true);
-            else g.drawImageTransformed(fr, juce::AffineTransform::scale(-1.0f, 1.0f).translated((float) (x + fr.getWidth()), 0.0f), true);
-        }
+        for (int x = 0; x < getWidth(); x += fr.getWidth())
+            g.drawImageAt(fr, x, 0, true);
     }
     g.setColour(col::border);
     g.drawLine(0.0f, 52.0f, (float) getWidth(), 52.0f, 1.0f);
@@ -935,6 +941,7 @@ void OhRightVoxAudioProcessorEditor::resized()
 
     scaleBox.setBounds(168, 10, 120, 32);
     licenseButton.setBounds(296, 10, 150, 32);
+    bypassAll.setBounds(getWidth() - 8 - 478 - 118, 10, 108, 32);
 
     // barra de presets (arriba a la derecha)
     {

@@ -29,6 +29,8 @@ private:
     OhRightVoxAudioProcessor& audioProcessor;
     orv::ORVLookAndFeel lnf;   // debe ir primero: se destruye al final
 
+    juce::ToggleButton bypassAll;
+    std::unique_ptr<juce::AudioProcessorValueTreeState::ButtonAttachment> bypassAllAttach;
     juce::ToggleButton sfxOn, deessSolo, gateBypass, vtOn, densOn, eqColor, c76On, laOn, deessOn, pultOn, delayOn, reverbOn, delaySync;
     juce::Slider inGain, output;
     juce::Slider gateThr, gateRel, gateAtk;
