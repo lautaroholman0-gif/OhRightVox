@@ -40,11 +40,12 @@ private:
     juce::Slider sfxP2, sfxP3, sfxTone;
     juce::Slider sfxMix[7];
     juce::Slider delayLow, delayHigh, reverbLow, reverbHigh, delayDuck;
-    juce::Slider densDepth, densTime, densMix;
+    juce::Slider densAmt;
+    orv::ChoiceButtons densSpeedB;
     juce::Slider vtLoCut, vtLoBoost, vtMid, vtHiBoost, vtHfQ, vtHiCut, vtIn;
+    juce::Slider vtLoCutF, vtLoBoostF, vtMidF, vtHiBoostF, vtHiCutF;   // perillas de pasos (frecuencia)
     juce::Label vtLoCutLabel, vtLoBoostLabel, vtMidLabel, vtHiBoostLabel, vtHfQLabel, vtHiCutLabel, vtInLabel;
-    orv::ChoiceButtons vtLoCutFB, vtLoBoostFB, vtMidFB, vtHiBoostFB, vtHiCutFB;
-    juce::Label delayDuckLabel, densDepthLabel, densTimeLabel, densMixLabel;
+    juce::Label delayDuckLabel, densAmtLabel;
     juce::ToggleButton sfxBtn[7], sfxDry;
     juce::Slider deessAmount, deessFreq;
     juce::Slider pultLowBoost, pultLowAtten, pultHiBoost, pultHiBw, pultHiAtten;
@@ -63,7 +64,9 @@ private:
     orv::VuMeter vu1176 { "GAIN REDUCTION" }, vuLA { "VU" };
     orv::ChoiceButtons ratioButtons, modeButtons;
     orv::RadioList delayTypeList, reverbTypeList;
-    orv::ChoiceButtons pultLowFreqButtons, pultHiFreqButtons, pultAttFreqButtons;
+    juce::Slider pultLowFreqS, pultHiFreqS, pultAttFreqS;   // selectores de frecuencia (perillas de pasos)
+    juce::Label pultSecLabel[3];
+    int pultSecY[3] = { 0, 0, 0 };
     juce::ComboBox presetBox, scaleBox;
     juce::TextButton licenseButton;
     void promptLicense();
@@ -82,14 +85,22 @@ private:
     std::unique_ptr<ButtonAttachment> sfxBtnAttach[7], sfxDryAttach;
     std::unique_ptr<SliderAttachment> sfxMixAttach[7];
     std::unique_ptr<ButtonAttachment> densOnAttach, eqColorAttach, vtOnAttach;
-    std::unique_ptr<SliderAttachment> vtLoCutAttach, vtLoBoostAttach, vtMidAttach, vtHiBoostAttach, vtHfQAttach, vtHiCutAttach, vtInAttach;
-    std::unique_ptr<SliderAttachment> delayDuckAttach, densDepthAttach, densTimeAttach, densMixAttach;
+    std::unique_ptr<SliderAttachment> vtLoCutAttach, vtLoBoostAttach, vtMidAttach, vtHiBoostAttach, vtHfQAttach, vtHiCutAttach, vtInAttach,
+        vtLoCutFAttach, vtLoBoostFAttach, vtMidFAttach, vtHiBoostFAttach, vtHiCutFAttach;
+    std::unique_ptr<SliderAttachment> delayDuckAttach, densAmtAttach;
     std::unique_ptr<ButtonAttachment> gateBypassAttach, c76OnAttach, laOnAttach, deessOnAttach, pultOnAttach, sfxOnAttach, delayOnAttach, reverbOnAttach, delaySyncAttach;
     std::unique_ptr<SliderAttachment> inGainAttach, outputAttach, gateThrAttach, gateRelAttach, gateAtkAttach,
         eqFreqAttach, eqGainAttach, eqQAttach, c76InAttach, c76OutAttach, c76AtkAttach, c76RelAttach,
         laGainAttach, laPeakAttach, delayTimeAttach, delayFeedbackAttach, delayMixAttach,
         reverbSizeAttach, reverbDecayAttach, reverbMixAttach, deessAmountAttach, deessFreqAttach, sfxP2Attach, sfxP3Attach, sfxToneAttach, delayDivAttach, delayLowAttach, delayHighAttach, reverbLowAttach, reverbHighAttach,
-        pultLowBoostAttach, pultLowAttenAttach, pultHiBoostAttach, pultHiBwAttach, pultHiAttenAttach;
+        pultLowFreqAttach, pultHiFreqAttach, pultAttFreqAttach, pultLowBoostAttach, pultLowAttenAttach, pultHiBoostAttach, pultHiBwAttach, pultHiAttenAttach;
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR(OhRightVoxAudioProcessorEditor)
+
+    // textura animada de la barra superior
+    std::vector<juce::Image> barFrames;
+    int barFrame = 0, barTick = 0;
+    bool barAnim = true;
+    void loadBarFrames();
+    void mouseDoubleClick(const juce::MouseEvent&) override;
 };

@@ -125,9 +125,8 @@ juce::AudioProcessorValueTreeState::ParameterLayout OhRightVoxAudioProcessor::cr
     layout.add(std::make_unique<APF>("output", "Output Trim", juce::NormalisableRange<float>(-18.0f, 12.0f, 0.1f), 0.0f));
     // v17: DENSITY, color del EQ y ducking del delay
     layout.add(std::make_unique<APB>("densOn", "Density On", false));
-    layout.add(std::make_unique<APF>("densDepth", "Density Depth", juce::NormalisableRange<float>(0.0f, 100.0f, 0.1f), 50.0f));
-    layout.add(std::make_unique<APF>("densTime", "Density Time", juce::NormalisableRange<float>(0.0f, 100.0f, 0.1f), 50.0f));
-    layout.add(std::make_unique<APF>("densMix", "Density Mix", juce::NormalisableRange<float>(0.0f, 100.0f, 0.1f), 3.0f));
+    layout.add(std::make_unique<APF>("densAmt", "Density Amount", juce::NormalisableRange<float>(0.0f, 100.0f, 0.1f), 3.0f));
+    layout.add(std::make_unique<APC>("densSpeed", "Density Speed", juce::StringArray { "FAST", "MED", "SLOW" }, 1));
     layout.add(std::make_unique<APB>("eqColor", "EQ Color", false));
     // TUBE-5 EQ
     layout.add(std::make_unique<APB>("vtOn", "Tube-5 On", false));
@@ -385,10 +384,10 @@ void OhRightVoxAudioProcessor::processBlock(juce::AudioBuffer<float>& buffer, ju
     const float relSlowLA = std::exp(-1.0f / (1.2f * sr));
 
     // DENSITY (3 bandas: 88 Hz / 2,5 kHz). Sube lo suave y baja lo fuerte de cada banda; MIX en paralelo.
-    const bool densOn = P("densOn") > 0.5f && P("densMix") > 0.01f;
-    const float densDepth = P("densDepth") * 0.01f;
-    const float densMix = P("densMix") * 0.01f;
-    const float densT = P("densTime") * 0.01f;
+    const bool densOn = P("densOn") > 0.5f && P("densAmt") > 0.01f;
+    const float densDepth = 1.0f;                       // las bandas trabajan a fondo; AMOUNT las mezcla en paralelo
+    const float densMix = P("densAmt") * 0.01f;
+    const float densT = 0.5f * (float) juce::jlimit(0, 2, juce::roundToInt(P("densSpeed")));   // FAST / MED / SLOW
     const float densAtk = std::exp(-1.0f / ((0.0005f + 0.009f * densT) * sr));
     const float densRel = std::exp(-1.0f / ((0.03f + 0.27f * densT) * sr));
     const float densSm = std::exp(-1.0f / (0.002f * sr));
@@ -991,6 +990,7 @@ void OhRightVoxAudioProcessor::processBlock(juce::AudioBuffer<float>& buffer, ju
         outPeak[c].store(juce::jmax(outPeak[c].load(), op));
     }
     gr1176.store(juce::jmax(gr1176.load(), maxGr1176));
+    for (int k = 0; k < 3; ++k) densAct[k].store(densOn ? dGainDb[k] : 0.0f);
     grLA2A.store(juce::jmax(grLA2A.load(), maxGrLA));
     grDeess.store(juce::jmax(grDeess.load(), maxGrDeess));
 }

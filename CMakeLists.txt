@@ -26,6 +26,9 @@ juce_add_plugin(OhRightVox
     COPY_PLUGIN_AFTER_BUILD TRUE
 )
 
+juce_add_binary_data(OrvAssets NAMESPACE OrvAssets HEADER_NAME OrvAssets.h SOURCES Assets/bar.png)
+set_target_properties(OrvAssets PROPERTIES POSITION_INDEPENDENT_CODE ON)
+
 juce_generate_juce_header(OhRightVox)
 
 target_sources(OhRightVox PRIVATE
@@ -39,6 +42,7 @@ target_compile_definitions(OhRightVox PUBLIC
     JUCE_VST3_CAN_REPLACE_VST2=0
 )
 target_link_libraries(OhRightVox PRIVATE
+    OrvAssets
     juce::juce_audio_utils
     juce::juce_dsp
     PUBLIC juce::juce_recommended_config_flags

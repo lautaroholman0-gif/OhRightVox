@@ -7,20 +7,20 @@ namespace orv
 {
     namespace col
     {
-        const juce::Colour bg       { 0xff0f1318 };
-        const juce::Colour panelTop { 0xff1e252e };
-        const juce::Colour panelBot { 0xff161b22 };
-        const juce::Colour well     { 0xff0c1015 };
-        const juce::Colour border   { 0xff2c3540 };
-        const juce::Colour text     { 0xffdfe6ec };
-        const juce::Colour dim      { 0xff8794a1 };
-        const juce::Colour off      { 0xff566270 };
-        const juce::Colour teal     { 0xff35d6cc };
-        const juce::Colour magenta  { 0xffb455e0 };
-        const juce::Colour amber    { 0xffffb627 };
-        const juce::Colour green    { 0xff3ddc84 };
+        const juce::Colour bg       { 0xff121215 };
+        const juce::Colour panelTop { 0xff26262b };
+        const juce::Colour panelBot { 0xff1d1d21 };
+        const juce::Colour well     { 0xff131316 };
+        const juce::Colour border   { 0xff36363d };
+        const juce::Colour text     { 0xffe9e9ef };
+        const juce::Colour dim      { 0xff8b8b97 };
+        const juce::Colour off      { 0xff5b5b66 };
+        const juce::Colour teal     { 0xffb897ff };   // violeta: acento principal
+        const juce::Colour magenta  { 0xff9a78f0 };   // violeta más profundo
+        const juce::Colour amber    { 0xffd9d2ee };   // lila muy claro (casi blanco)
+        const juce::Colour green    { 0xffc9b8fa };
         const juce::Colour red      { 0xffff5a4d };
-        const juce::Colour coral    { 0xffff7a59 };
+        const juce::Colour coral    { 0xffcfc8e4 };
         const juce::Colour ink      { 0xff252b32 };   // texto sobre el panel plateado
     }
 
@@ -31,10 +31,10 @@ namespace orv
 
     inline void strokeGlow (juce::Graphics& g, const juce::Path& p, juce::Colour c, float w = 2.5f)
     {
-        g.setColour (c.withAlpha (0.22f));
-        g.strokePath (p, juce::PathStrokeType (w * 3.0f, juce::PathStrokeType::curved, juce::PathStrokeType::rounded));
-        g.setColour (c);
-        g.strokePath (p, juce::PathStrokeType (w, juce::PathStrokeType::curved, juce::PathStrokeType::rounded));
+        g.setColour (c.withAlpha (0.16f));
+        g.strokePath (p, juce::PathStrokeType (w * 2.6f, juce::PathStrokeType::curved, juce::PathStrokeType::rounded));
+        g.setColour (c.interpolatedWith (juce::Colours::white, 0.82f));
+        g.strokePath (p, juce::PathStrokeType (juce::jmax (1.2f, w * 0.62f), juce::PathStrokeType::curved, juce::PathStrokeType::rounded));
     }
 
     inline juce::String formatFreq (float f)
@@ -77,10 +77,70 @@ namespace orv
             const auto accent = s.findColour (juce::Slider::rotarySliderFillColourId);
             const float angle = startAngle + pos * (endAngle - startAngle);
             const bool silver = static_cast<bool> (s.getProperties()["silver"]);
+            const bool pultec = static_cast<bool> (s.getProperties()["pultec"]);   // estilo Pultec: escala impresa en el panel
+            const auto stepNames = juce::StringArray::fromTokens (s.getProperties()["steps"].toString(), "|", "");
+            const auto marks = juce::StringArray::fromTokens (s.getProperties()["marks"].toString(), "|", "");
+            const bool teardrop = static_cast<bool> (s.getProperties()["teardrop"]);
+            const juce::Colour ink = s.getProperties().contains ("inkcol") ? juce::Colour ((juce::uint32) (int) s.getProperties()["inkcol"]) : col::ink;
+            const juce::Colour hilite = s.getProperties().contains ("hilite") ? juce::Colour ((juce::uint32) (int) s.getProperties()["hilite"]) : juce::Colour (0xffa31f1f);
             const float sx = std::sin (angle), cy = std::cos (angle);
 
             float bodyR;
-            if (silver)
+            if ((pultec || teardrop) && stepNames.size() > 1)   // selector de frecuencia: valores impresos alrededor
+            {
+                bodyR = r * (teardrop ? 0.40f : 0.48f);
+                const int n = stepNames.size();
+                const int sel = juce::roundToInt (pos * (float) (n - 1));
+                for (int i = 0; i < n; ++i)
+                {
+                    const float a = startAngle + (float) i / (float) (n - 1) * (endAngle - startAngle);
+                    const bool on = i == sel;
+                    g.setColour (ink);
+                    g.drawLine (c.x + std::sin (a) * r * 0.60f, c.y - std::cos (a) * r * 0.60f,
+                                c.x + std::sin (a) * r * 0.70f, c.y - std::cos (a) * r * 0.70f, on ? 2.0f : 1.2f);
+                    g.setColour (on ? hilite : ink);
+                    g.setFont (font (on ? 11.0f : 9.5f, true));
+                    g.drawText (stepNames[i],
+                                juce::Rectangle<float> (30.0f, 12.0f).withCentre ({ c.x + std::sin (a) * r * 0.90f, c.y - std::cos (a) * r * 0.90f }),
+                                juce::Justification::centred);
+                }
+                if (teardrop)   // perilla en forma de gota, como los selectores de un equalizador de válvulas
+                {
+                    const float dx = sx, dy = -cy;
+                    const float px = -dy, py = dx;
+                    juce::Path drop;
+                    drop.startNewSubPath (c.x + dx * bodyR * 2.0f, c.y + dy * bodyR * 2.0f);
+                    drop.lineTo (c.x + px * bodyR * 0.95f - dx * bodyR * 0.1f, c.y + py * bodyR * 0.95f - dy * bodyR * 0.1f);
+                    drop.addCentredArc (c.x, c.y, bodyR, bodyR, 0.0f, angle + 1.2f, angle + juce::MathConstants<float>::twoPi - 1.2f, false);
+                    drop.lineTo (c.x - px * bodyR * 0.95f - dx * bodyR * 0.1f, c.y - py * bodyR * 0.95f - dy * bodyR * 0.1f);
+                    drop.closeSubPath();
+                    g.setColour (juce::Colour (0x88000000));
+                    g.fillPath (drop, juce::AffineTransform::translation (1.5f, 3.0f));
+                    g.setGradientFill (juce::ColourGradient (juce::Colour (0xff3a4048), c.x - bodyR, c.y - bodyR, juce::Colour (0xff0a0c0f), c.x + bodyR, c.y + bodyR, false));
+                    g.fillPath (drop);
+                    g.setColour (juce::Colour (0x33ffffff));
+                    g.strokePath (drop, juce::PathStrokeType (1.0f));
+                    return;
+                }
+            }
+            else if (marks.size() > 1)   // perilla con marcas impresas a medida (por ejemplo Flat ... -18)
+            {
+                bodyR = r * 0.56f;
+                const double mn = s.getMinimum(), mx = s.getMaximum();
+                for (const auto& mk : marks)
+                {
+                    const double v = mk.upToFirstOccurrenceOf (":", false, false).getDoubleValue();
+                    const auto txt = mk.fromFirstOccurrenceOf (":", false, false);
+                    const float a = startAngle + (float) ((v - mn) / (mx - mn)) * (endAngle - startAngle);
+                    g.setColour (ink);
+                    g.drawLine (c.x + std::sin (a) * r * 0.68f, c.y - std::cos (a) * r * 0.68f,
+                                c.x + std::sin (a) * r * 0.78f, c.y - std::cos (a) * r * 0.78f, 1.4f);
+                    g.setFont (font (9.0f, true));
+                    g.drawText (txt, juce::Rectangle<float> (30.0f, 11.0f).withCentre ({ c.x + std::sin (a) * r * 0.93f, c.y - std::cos (a) * r * 0.93f }),
+                                juce::Justification::centred);
+                }
+            }
+            else if (silver || pultec)
             {
                 bodyR = r * 0.56f;
                 for (int i = 0; i <= 10; ++i)
@@ -94,7 +154,7 @@ namespace orv
                     if (major)
                     {
                         g.setFont (font (10.0f, true));
-                        g.drawText (juce::String (i * 10),
+                        g.drawText (juce::String (pultec ? i : i * 10),
                                     juce::Rectangle<float> (26.0f, 12.0f).withCentre ({ c.x + std::sin (a) * r * 0.93f, c.y - std::cos (a) * r * 0.93f }),
                                     juce::Justification::centred);
                     }
@@ -102,31 +162,61 @@ namespace orv
             }
             else
             {
-                const float arcR = r - 3.5f;
-                juce::Path track;
-                track.addCentredArc (c.x, c.y, arcR, arcR, 0.0f, startAngle, endAngle, true);
-                g.setColour (juce::Colour (0xff27303a));
-                g.strokePath (track, juce::PathStrokeType (4.5f, juce::PathStrokeType::curved, juce::PathStrokeType::rounded));
-                juce::Path value;
-                value.addCentredArc (c.x, c.y, arcR, arcR, 0.0f, startAngle, angle, true);
-                strokeGlow (g, value, accent, 3.5f);
-                bodyR = r * 0.68f;
+                // escala de puntos tenues + arco blanco fino con brillo (valor actual)
+                const int nDots = 27;
+                const float dotR = r - 3.0f;
+                for (int i = 0; i < nDots; ++i)
+                {
+                    const float t = (float) i / (float) (nDots - 1);
+                    const float a = startAngle + t * (endAngle - startAngle);
+                    g.setColour (juce::Colour (0x33ffffff));
+                    g.fillEllipse (c.x + std::sin (a) * dotR - 1.2f, c.y - std::cos (a) * dotR - 1.2f, 2.4f, 2.4f);
+                }
+                if (pos > 0.002f)
+                {
+                    juce::Path value;
+                    value.addCentredArc (c.x, c.y, dotR, dotR, 0.0f, startAngle, angle, true);
+                    g.setColour (accent.withAlpha (0.30f));
+                    g.strokePath (value, juce::PathStrokeType (6.0f, juce::PathStrokeType::curved, juce::PathStrokeType::rounded));
+                    g.setColour (accent.withAlpha (0.55f));
+                    g.strokePath (value, juce::PathStrokeType (3.4f, juce::PathStrokeType::curved, juce::PathStrokeType::rounded));
+                    g.setColour (juce::Colours::white);
+                    g.strokePath (value, juce::PathStrokeType (1.8f, juce::PathStrokeType::curved, juce::PathStrokeType::rounded));
+                }
+                bodyR = r * 0.74f;
             }
 
-            g.setColour (juce::Colour (0x77000000));
-            g.fillEllipse (c.x - bodyR, c.y - bodyR + 3.0f, bodyR * 2.0f, bodyR * 2.0f);
-            juce::ColourGradient grad (juce::Colour (0xff4b535d), c.x, c.y - bodyR,
-                                       juce::Colour (0xff0e1216), c.x, c.y + bodyR, false);
+            for (int k = 3; k >= 1; --k)   // sombra suave debajo de la perilla
+            {
+                g.setColour (juce::Colour ((juce::uint8) 0, (juce::uint8) 0, (juce::uint8) 0, 0.16f));
+                g.fillEllipse (c.x - bodyR - (float) k, c.y - bodyR + 2.0f - (float) k * 0.5f, (bodyR + (float) k) * 2.0f, (bodyR + (float) k) * 2.0f + (float) k);
+            }
+            juce::ColourGradient grad (juce::Colour (0xff45454c), c.x - bodyR * 0.6f, c.y - bodyR,
+                                       juce::Colour (0xff131316), c.x + bodyR * 0.6f, c.y + bodyR, false);
             g.setGradientFill (grad);
             g.fillEllipse (c.x - bodyR, c.y - bodyR, bodyR * 2.0f, bodyR * 2.0f);
-            g.setColour (juce::Colour (0xff05070a));
+            g.setColour (juce::Colour (0xff09090b));
             g.drawEllipse (c.x - bodyR, c.y - bodyR, bodyR * 2.0f, bodyR * 2.0f, 1.5f);
             g.setColour (juce::Colour (0x22ffffff));
             g.drawEllipse (c.x - bodyR + 2.0f, c.y - bodyR + 2.0f, bodyR * 2.0f - 4.0f, bodyR * 2.0f - 4.0f, 1.0f);
 
-            g.setColour (silver ? juce::Colours::white : accent);
-            g.drawLine (c.x + sx * bodyR * 0.18f, c.y - cy * bodyR * 0.18f,
-                        c.x + sx * bodyR * 0.88f, c.y - cy * bodyR * 0.88f, silver ? 3.0f : 3.2f);
+            const bool plainStyle = ! (silver || pultec || teardrop || marks.size() > 1);
+            if (plainStyle)
+            {
+                g.setColour (juce::Colour (0x18ffffff));   // brillo suave arriba a la izquierda
+                g.drawEllipse (c.x - bodyR + 1.0f, c.y - bodyR + 1.0f, bodyR * 2.0f - 2.0f, bodyR * 2.0f - 2.0f, 1.0f);
+                const float dx = c.x + sx * bodyR * 0.66f, dy = c.y - cy * bodyR * 0.66f, dr = juce::jmax (2.6f, bodyR * 0.11f);
+                g.setColour (juce::Colour (0xff09090b));
+                g.fillEllipse (dx - dr, dy - dr, dr * 2.0f, dr * 2.0f);
+                g.setColour (juce::Colour (0x66ffffff));
+                g.drawEllipse (dx - dr, dy - dr, dr * 2.0f, dr * 2.0f, 1.0f);
+            }
+            else
+            {
+                g.setColour (teardrop || marks.size() > 1 ? juce::Colour (0xfff4ead0) : juce::Colours::white);
+                g.drawLine (c.x + sx * bodyR * 0.18f, c.y - cy * bodyR * 0.18f,
+                            c.x + sx * bodyR * 0.88f, c.y - cy * bodyR * 0.88f, silver ? 3.0f : 3.2f);
+            }
         }
 
         // Fader vertical con manija negra
@@ -268,8 +358,8 @@ namespace orv
                 {
                     const float f0 = (float) i / (float) segs, f1 = (float) (i + 1) / (float) segs;
                     const float db = dbOfFrac ((f0 + f1) * 0.5f);
-                    juce::Colour c = db > -3.0f ? col::red : db > -9.0f ? col::amber
-                                   : db > -18.0f ? col::green : juce::Colour (0xff1c9c86);
+                    juce::Colour c = db > -3.0f ? col::red : db > -9.0f ? juce::Colour (0xffe9e1ff)
+                                   : db > -18.0f ? col::teal : juce::Colour (0xff7c63b8);
                     const float y1 = top + h * (1.0f - f1), y0 = top + h * (1.0f - f0);
                     g.setColour (lvl[ch] >= db ? c : c.withAlpha (0.12f));
                     g.fillRect (bx, y1 + 0.5f, barW, juce::jmax (1.0f, y0 - y1 - 1.0f));
@@ -704,14 +794,15 @@ namespace orv
 
         static const NodeDef& node (int i)
         {
+            const juce::Colour nc (0xffdcd2f5);
             static const NodeDef defs[7] = {
                 { "hpfFreq",     nullptr,       nullptr,      "LOW CUT", col::text },
-                { "eqLowFreq",   "eqLowGain",   "eqLowQ",     "LOW",     col::teal },
-                { "eqMidFreq",   "eqMidGain",   "eqMidQ",     "MID",     col::amber },
-                { "eqHiMidFreq", "eqHiMidGain", "eqHiMidQ",   "HI-MID",  col::green },
-                { "eqHighFreq",  "eqHighGain",  "eqHighQ",    "HIGH",    col::magenta },
-                { "eqLoMidFreq", "eqLoMidGain", "eqLoMidQ",   "LO-MID",  col::coral },
-                { "eqPresFreq",  "eqPresGain",  "eqPresQ",    "PRESENCE", juce::Colour (0xff7aa8ff) } };
+                { "eqLowFreq",   "eqLowGain",   "eqLowQ",     "LOW",     nc },
+                { "eqMidFreq",   "eqMidGain",   "eqMidQ",     "MID",     nc },
+                { "eqHiMidFreq", "eqHiMidGain", "eqHiMidQ",   "HI-MID",  nc },
+                { "eqHighFreq",  "eqHighGain",  "eqHighQ",    "HIGH",    nc },
+                { "eqLoMidFreq", "eqLoMidGain", "eqLoMidQ",   "LO-MID",  nc },
+                { "eqPresFreq",  "eqPresGain",  "eqPresQ",    "PRESENCE", nc } };
             return defs[i];
         }
 
@@ -745,12 +836,14 @@ namespace orv
             {
                 constexpr int N = 2048;
                 const double sr0 = proc.getSampleRate() > 0.0 ? proc.getSampleRate() : 48000.0;
-                juce::Path sp;
-                sp.startNewSubPath (r.getX(), r.getBottom());
-                for (int px = 0; px <= (int) r.getWidth(); px += 2)
+                // barras de espectro (como un analizador moderno): gris atrás, violeta abajo, un hilo claro arriba
+                const int nBars = 64;
+                const float slot = r.getWidth() / (float) nBars;
+                for (int i = 0; i < nBars; ++i)
                 {
-                    const float b0 = fOfX (r.getX() + (float) px - 1.0f) * (float) N / (float) sr0;
-                    const float b1 = fOfX (r.getX() + (float) px + 1.0f) * (float) N / (float) sr0;
+                    const float x0 = r.getX() + (float) i * slot, x1 = x0 + slot;
+                    const float b0 = fOfX (x0) * (float) N / (float) sr0;
+                    const float b1 = fOfX (x1) * (float) N / (float) sr0;
                     float v = -100.0f;
                     if (b1 - b0 < 1.0f)
                     {
@@ -763,16 +856,18 @@ namespace orv
                         for (int k = juce::jmax (1, (int) b0); k <= juce::jmin (N / 2 - 1, (int) b1); ++k)
                             v = juce::jmax (v, spec[k]);
                     const float y = juce::jmap (juce::jlimit (-90.0f, -20.0f, v), -90.0f, -20.0f, r.getBottom(), r.getY());
-                    sp.lineTo (r.getX() + (float) px, y);
+                    const float h = r.getBottom() - y;
+                    if (h < 1.5f) continue;
+                    const float bw = juce::jmax (1.5f, slot - 1.5f);
+                    g.setColour (juce::Colour (0xff8b8b97).withAlpha (0.28f));
+                    g.fillRect (x0 + 0.5f, y, bw, h);
+                    g.setColour (col::teal.withAlpha (0.55f));
+                    g.fillRect (x0 + 0.5f, r.getBottom() - h * 0.55f, bw, h * 0.55f);
+                    g.setColour (juce::Colour (0xffe3d5ff).withAlpha (0.55f));
+                    g.fillRect (x0 + 0.5f, r.getBottom() - h * 0.68f, bw, h * 0.13f);
+                    g.setColour (juce::Colours::white.withAlpha (0.75f));
+                    g.fillRect (x0 + 0.5f, r.getBottom() - h * 0.72f, bw, juce::jmin (2.0f, h * 0.04f + 0.5f));
                 }
-                juce::Path spLine (sp);
-                sp.lineTo (r.getRight(), r.getBottom());
-                sp.closeSubPath();
-                g.setColour (juce::Colour (0xff9fb4c4).withAlpha (0.20f));
-                g.fillPath (sp);
-                spLine.lineTo (r.getRight(), r.getBottom());
-                g.setColour (juce::Colour (0xffb9cada).withAlpha (0.45f));
-                g.strokePath (spLine, juce::PathStrokeType (1.2f));
             }
 
             // curva total del EQ (calculada con los mismos filtros del procesador)

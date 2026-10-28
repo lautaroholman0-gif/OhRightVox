@@ -146,6 +146,9 @@ private:
     // DENSITY (multibanda, compresión hacia arriba y hacia abajo)
     juce::dsp::LinkwitzRileyFilter<float> dLp1, dHp1, dLp2, dHp2, dAp2;
     float dEnv[3] = { 0.0f, 0.0f, 0.0f }, dGainDb[3] = { 0.0f, 0.0f, 0.0f };
+public:
+    std::atomic<float> densAct[3] { { 0.0f }, { 0.0f }, { 0.0f } };   // lo que hace cada banda (dB), para los indicadores
+private:
 
     // ducking del delay
     float duckEnv = 0.0f, duckGain = 1.0f;
