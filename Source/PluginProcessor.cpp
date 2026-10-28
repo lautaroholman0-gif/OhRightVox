@@ -66,7 +66,7 @@ juce::AudioProcessorValueTreeState::ParameterLayout OhRightVoxAudioProcessor::cr
     layout.add(std::make_unique<APF>("c76Atk", "Fast Attack", logRange(0.02f, 0.8f), 0.2f));
     layout.add(std::make_unique<APF>("c76Rel", "Fast Release", logRange(50.0f, 1100.0f), 250.0f));
     layout.add(std::make_unique<APF>("c76Out", "Fast Output", juce::NormalisableRange<float>(-12.0f, 12.0f, 0.1f), 0.0f));
-    layout.add(std::make_unique<APC>("c76Ratio", "Fast Ratio", juce::StringArray { "4:1", "8:1", "12:1", "20:1" }, 0));
+    layout.add(std::make_unique<APC>("c76Ratio", "Fast Ratio", juce::StringArray { "4:1", "8:1", "12:1", "20:1", "ALL" }, 0));
 
     // compresor suave (estilo LA-2A)
     layout.add(std::make_unique<APB>("laOn", "Smooth Comp On", true));
@@ -123,6 +123,13 @@ juce::AudioProcessorValueTreeState::ParameterLayout OhRightVoxAudioProcessor::cr
     layout.add(std::make_unique<APF>("pultHiAtten", "Tube EQ High Atten", juce::NormalisableRange<float>(0.0f, 10.0f, 0.1f), 0.0f));
 
     layout.add(std::make_unique<APF>("output", "Output Trim", juce::NormalisableRange<float>(-18.0f, 12.0f, 0.1f), 0.0f));
+    // v17: DENSITY, color del EQ y ducking del delay
+    layout.add(std::make_unique<APB>("densOn", "Density On", false));
+    layout.add(std::make_unique<APF>("densDepth", "Density Depth", juce::NormalisableRange<float>(0.0f, 100.0f, 0.1f), 50.0f));
+    layout.add(std::make_unique<APF>("densTime", "Density Time", juce::NormalisableRange<float>(0.0f, 100.0f, 0.1f), 50.0f));
+    layout.add(std::make_unique<APF>("densMix", "Density Mix", juce::NormalisableRange<float>(0.0f, 100.0f, 0.1f), 3.0f));
+    layout.add(std::make_unique<APB>("eqColor", "EQ Color", false));
+    layout.add(std::make_unique<APF>("delayDuck", "Delay Duck", juce::NormalisableRange<float>(0.0f, 100.0f, 0.1f), 0.0f));
     return layout;
 }
 
@@ -133,12 +140,28 @@ void OhRightVoxAudioProcessor::prepareToPlay(double sampleRate, int samplesPerBl
                                   (juce::uint32) getTotalNumOutputChannels() };
     reverb.prepare(spec);
     reverb.reset();
+    {
+        juce::dsp::ProcessSpec ds { sampleRate, (juce::uint32) samplesPerBlock, 2 };
+        using T = juce::dsp::LinkwitzRileyFilterType;
+        dLp1.setType(T::lowpass);  dHp1.setType(T::highpass);
+        dLp2.setType(T::lowpass);  dHp2.setType(T::highpass);  dAp2.setType(T::allpass);
+        dLp1.setCutoffFrequency(88.0f);   dHp1.setCutoffFrequency(88.0f);
+        dLp2.setCutoffFrequency(2500.0f); dHp2.setCutoffFrequency(2500.0f); dAp2.setCutoffFrequency(2500.0f);
+        for (auto* f : { &dLp1, &dHp1, &dLp2, &dHp2, &dAp2 }) { f->prepare(ds); f->reset(); }
+        for (auto& v : dEnv) v = 0.0f;
+        for (auto& v : dGainDb) v = 0.0f;
+        duckEnv = 0.0f; duckGain = 1.0f;
+        for (auto& a : adaaFet) a.reset();
+        for (auto& a : adaaTape) a.reset();
+        for (auto& a : adaaColor) a.reset();
+        adaaRadio.reset();
+    }
     for (int c = 0; c < 2; ++c)
     {
         hpf[c].reset(); low[c].reset(); mid[c].reset(); hiMid[c].reset(); high[c].reset(); loMid[c].reset(); pres[c].reset();
     }
     for (auto& v : eqCache) v = -1.0e9f;   // fuerza a recalcular los filtros
-    state1176 = stateLA = 0.0f;
+    state1176 = stF1176 = stS1176 = stateLA = 0.0f;
     gateEnv = 0.0f; gateGain = 1.0f; gateOpen = false; gateHold = 0;
     for (int c = 0; c < 2; ++c)
     {
@@ -295,13 +318,20 @@ void OhRightVoxAudioProcessor::processBlock(juce::AudioBuffer<float>& buffer, ju
     const float deessRel = std::exp(-1.0f / (0.050f * sr));
     const bool listening = deessOn && deessListen.load() && (size_t) numSamples <= listenBuf[0].size();
 
-    // compresor rápido
-    static const float ratios1176[4] = { 4.0f, 8.0f, 12.0f, 20.0f };
+    // compresor rápido (estilo 1176 Rev A: ataque muy rápido, soltado en dos etapas, algo de "grit")
+    static const float ratios1176[5] = { 4.0f, 8.0f, 12.0f, 20.0f, 12.0f };
     const bool c76On = P("c76On") > 0.5f;
-    const float thr1176 = -4.0f - P("c76In") * 0.3f;   // 0..100 % -> 0..30 dB de empuje
-    const float ratio1176 = ratios1176[juce::jlimit(0, 3, juce::roundToInt(P("c76Ratio")))];
-    const float atk1176 = std::exp(-1.0f / (P("c76Atk") * 0.001f * sr));
-    const float rel1176 = std::exp(-1.0f / (P("c76Rel") * 0.001f * sr));
+    const int ratioIdx1176 = juce::jlimit(0, 4, juce::roundToInt(P("c76Ratio")));
+    const bool all1176 = ratioIdx1176 == 4;                 // "todos los botones": agresivo y sucio
+    const float thr1176 = -4.0f - P("c76In") * 0.3f - (all1176 ? 3.0f : 0.0f);
+    const float ratio1176 = ratios1176[ratioIdx1176];
+    const float knee1176 = all1176 ? 10.0f : 6.0f;
+    const float atkMs1176 = P("c76Atk") * (all1176 ? 0.5f : 1.0f);
+    const float relMs1176 = P("c76Rel") * (all1176 ? 0.6f : 1.0f);
+    const float atkF1176 = std::exp(-1.0f / (juce::jmax(0.01f, atkMs1176) * 0.001f * sr));
+    const float atkS1176 = std::exp(-1.0f / (juce::jmax(0.01f, atkMs1176) * 6.0f * 0.001f * sr));
+    const float relF1176 = std::exp(-1.0f / (juce::jmax(15.0f, relMs1176 * 0.2f) * 0.001f * sr));
+    const float relS1176 = std::exp(-1.0f / (relMs1176 * 0.001f * sr));
     const float out1176Db = P("c76Out");
 
     // compresor suave (liberación que depende de cuánto comprime, como un óptico)
@@ -313,6 +343,20 @@ void OhRightVoxAudioProcessor::processBlock(juce::AudioBuffer<float>& buffer, ju
     const float atkLA = std::exp(-1.0f / (0.010f * sr));
     const float relFastLA = std::exp(-1.0f / (0.06f * sr));
     const float relSlowLA = std::exp(-1.0f / (1.2f * sr));
+
+    // DENSITY (3 bandas: 88 Hz / 2,5 kHz). Sube lo suave y baja lo fuerte de cada banda; MIX en paralelo.
+    const bool densOn = P("densOn") > 0.5f && P("densMix") > 0.01f;
+    const float densDepth = P("densDepth") * 0.01f;
+    const float densMix = P("densMix") * 0.01f;
+    const float densT = P("densTime") * 0.01f;
+    const float densAtk = std::exp(-1.0f / ((0.0005f + 0.009f * densT) * sr));
+    const float densRel = std::exp(-1.0f / ((0.03f + 0.27f * densT) * sr));
+    const float densSm = std::exp(-1.0f / (0.002f * sr));
+    const bool eqColorOn = P("eqColor") > 0.5f;
+    const float duckAmt = P("delayDuck") * 0.01f;
+    const float duckDet = std::exp(-1.0f / (0.05f * sr));
+    const float duckAtk = std::exp(-1.0f / (0.015f * sr));
+    const float duckRel = std::exp(-1.0f / (0.25f * sr));
 
     // EQ tipo Pultec: va antes de los efectos (delay y reverb)
     const bool pultOn = P("pultOn") > 0.5f;
@@ -426,6 +470,8 @@ void OhRightVoxAudioProcessor::processBlock(juce::AudioBuffer<float>& buffer, ju
             x = high[c].processSample(x);
             x = loMid[c].processSample(x);
             x = pres[c].processSample(x);
+            if (eqColorOn)   // color tipo consola: saturación muy suave (ADAA) que da cuerpo y pegada
+                x = 0.75f * x + 0.25f * adaaColor[c].process(x * 1.5f) / 1.5f;
             s[c] = x;
         }
         spectrumFifo[specW & 4095u] = numCh > 1 ? 0.5f * (s[0] + s[1]) : s[0];
@@ -458,14 +504,62 @@ void OhRightVoxAudioProcessor::processBlock(juce::AudioBuffer<float>& buffer, ju
             float pk = std::abs(s[0]);
             if (numCh > 1) pk = juce::jmax(pk, std::abs(s[1]));
             const float over = juce::Decibels::gainToDecibels(pk, -100.0f) - thr1176;
-            const float target = over > 0.0f ? over * (1.0f - 1.0f / ratio1176) : 0.0f;
-            const float coeff = target > state1176 ? atk1176 : rel1176;
-            state1176 = target + coeff * (state1176 - target);
+            // la relación efectiva sube un poco cuanto más comprime (como el FET real)
+            const float rEff = ratio1176 * (1.0f + 0.03f * state1176);
+            const float slope = 1.0f - 1.0f / rEff;
+            float target = 0.0f;
+            if (2.0f * over > knee1176)
+                target = over * slope;
+            else if (2.0f * over > -knee1176)
+            {
+                const float t = over + knee1176 * 0.5f;
+                target = slope * t * t / (2.0f * knee1176);
+            }
+            stF1176 = target + (target > stF1176 ? atkF1176 : relF1176) * (stF1176 - target);
+            stS1176 = target + (target > stS1176 ? atkS1176 : relS1176) * (stS1176 - target);
+            // picos cortos: suelta rápido; compresión sostenida: suelta lento
+            state1176 = juce::jmax(stF1176, stS1176);
             const float gain = juce::Decibels::decibelsToGain(-state1176 + out1176Db);
-            for (int c = 0; c < numCh; ++c) s[c] *= gain;
+            const float depth = juce::jlimit(0.0f, 1.0f, state1176 / 12.0f);
+            const float gritMix = (0.05f + 0.10f * depth) * (all1176 ? 1.8f : 1.0f);
+            for (int c = 0; c < numCh; ++c)
+            {
+                const float x = s[c] * gain;
+                s[c] = x + gritMix * (0.5f * adaaFet[c].process(2.0f * x) - x);   // saturación suave de armónicos
+            }
             maxGr1176 = juce::jmax(maxGr1176, state1176);
         }
-        else state1176 = 0.0f;
+        else state1176 = stF1176 = stS1176 = 0.0f;
+
+        if (densOn)
+        {
+            float b[3][2] = {};
+            for (int c = 0; c < numCh; ++c)
+            {
+                const float lo = dLp1.processSample(c, s[c]);
+                const float hi = dHp1.processSample(c, s[c]);
+                b[0][c] = dAp2.processSample(c, lo);
+                b[1][c] = dLp2.processSample(c, hi);
+                b[2][c] = dHp2.processSample(c, hi);
+            }
+            float wet[2] = { 0.0f, 0.0f };
+            for (int k = 0; k < 3; ++k)
+            {
+                const float pk = juce::jmax(std::abs(b[k][0]), std::abs(b[k][1]));
+                dEnv[k] = pk + (pk > dEnv[k] ? densAtk : densRel) * (dEnv[k] - pk);
+                const float lv = juce::Decibels::gainToDecibels(dEnv[k], -120.0f);
+                float g = 0.0f;
+                if (lv > -18.0f)       g = -(lv + 18.0f) * 0.75f;                                   // baja lo fuerte (4:1)
+                else if (lv > -70.0f)  g = juce::jmin(18.0f, (-34.0f - lv) * 0.66f);                // sube lo suave (3:1)
+                if (lv < -55.0f) g *= juce::jlimit(0.0f, 1.0f, (lv + 70.0f) / 15.0f);                // no levanta el ruido de fondo
+                g = juce::jlimit(-18.0f, 18.0f, g);
+                dGainDb[k] = g + densSm * (dGainDb[k] - g);
+                const float gl = juce::Decibels::decibelsToGain(dGainDb[k] * densDepth);
+                for (int c = 0; c < numCh; ++c) wet[c] += b[k][c] * gl;
+            }
+            for (int c = 0; c < numCh; ++c) s[c] = s[c] * (1.0f - densMix) + wet[c] * densMix;
+        }
+        else { for (auto& v : dGainDb) v = 0.0f; for (auto& v : dEnv) v = 0.0f; }
 
         if (laOn)
         {
@@ -568,7 +662,7 @@ void OhRightVoxAudioProcessor::processBlock(juce::AudioBuffer<float>& buffer, ju
                 r -= radioHp[1];
                 radioLp[0] = (1.0f - radLpA) * r + radLpA * radioLp[0];
                 radioLp[1] = (1.0f - radLpA) * radioLp[0] + radLpA * radioLp[1];
-                r = std::tanh(radioLp[1] * 6.0f) * 0.55f;      // distorsión: la voz queda "sucia" y presente
+                r = adaaRadio.process(radioLp[1] * 6.0f) * 0.55f;      // distorsión: la voz queda "sucia" y presente
                 radioLp[2] = (1.0f - radLp2A) * r + radLp2A * radioLp[2];
                 addPan(radioLp[2], 0.0f, mxRadio);
             }
@@ -588,7 +682,7 @@ void OhRightVoxAudioProcessor::processBlock(juce::AudioBuffer<float>& buffer, ju
                 if (mxTape > 0.0f)   // cinta: saturación en paralelo, cuanto más MIX más calentita
                 {
                     const float k = 1.0f + 5.0f * mxTape;
-                    const float sat = std::tanh(y * k) / k;
+                    const float sat = adaaTape[c].process(y * k) / k;
                     tapeLp[c] = (1.0f - tapeLpA) * sat + tapeLpA * tapeLp[c];
                     y = y * (1.0f - mxTape) + tapeLp[c] * mxTape;
                 }
@@ -671,7 +765,17 @@ void OhRightVoxAudioProcessor::processBlock(juce::AudioBuffer<float>& buffer, ju
                 for (int c = 0; c < numCh; ++c)
                     delayBuf[c][(size_t) delayWrite] = guard(s[c] + fb[c]);
 
-            for (int c = 0; c < numCh; ++c) s[c] = (s[c] + d[c] * dWetSm) * dNormSm;
+            // ducking: el delay baja mientras cantás y sube en los silencios
+            float duckTarget = 1.0f;
+            if (duckAmt > 0.001f)
+            {
+                const float pkIn = juce::jmax(std::abs(s[0]), numCh > 1 ? std::abs(s[1]) : 0.0f);
+                duckEnv = juce::jmax(pkIn, duckEnv * duckDet);
+                const float lvD = juce::Decibels::gainToDecibels(duckEnv, -120.0f);
+                duckTarget = 1.0f - duckAmt * 0.9f * juce::jlimit(0.0f, 1.0f, (lvD + 45.0f) / 25.0f);
+            }
+            duckGain = duckTarget + (duckTarget < duckGain ? duckAtk : duckRel) * (duckGain - duckTarget);
+            for (int c = 0; c < numCh; ++c) s[c] = (s[c] + d[c] * dWetSm * duckGain) * dNormSm;
             if (++delayWrite >= delaySize) delayWrite = 0;
         }
 
@@ -789,6 +893,21 @@ void OhRightVoxAudioProcessor::processBlock(juce::AudioBuffer<float>& buffer, ju
             auto* d = buffer.getWritePointer(c);
             for (int n = 0; n < numSamples; ++n) d[n] = listenBuf[c][(size_t) n] * 2.0f;
         }
+
+    // modo DEMO (sin licencia): cada 15 segundos el audio se corta durante 1 segundo
+    if (! licensing.isUnlocked())
+    {
+        const int64_t period = (int64_t) (15.0 * currentSampleRate), silent = (int64_t) (1.0 * currentSampleRate);
+        const float kDemo = 1.0f - std::exp(-1.0f / (0.005f * (float) currentSampleRate));
+        for (int n = 0; n < numSamples; ++n)
+        {
+            const bool mute = ((demoSamples + n) % period) >= period - silent;
+            demoGain += kDemo * ((mute ? 0.0f : 1.0f) - demoGain);
+            for (int c = 0; c < numCh; ++c) buffer.getWritePointer(c)[n] *= demoGain;
+        }
+        demoSamples += numSamples;
+    }
+    else demoGain = 1.0f;
 
     for (int c = 0; c < 2; ++c)
     {

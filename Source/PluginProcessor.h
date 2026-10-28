@@ -2,11 +2,28 @@
 #include <array>
 #include <atomic>
 #include <JuceHeader.h>
+#include "License.h"
 
 // Filtros compartidos entre el procesador y los gráficos (así lo que se dibuja es lo que suena)
 namespace orvdsp
 {
     using C = juce::dsp::IIR::Coefficients<float>;
+
+    // tanh con anti-aliasing (ADAA de 1er orden): suena suave, sin latencia y casi sin costo de CPU
+    struct AdaaTanh
+    {
+        float xp = 0.0f, Fp = 0.0f;
+        static float lnCosh(float x) { x = std::abs(x); return x + std::log1p(std::exp(-2.0f * x)) - 0.69314718f; }
+        float process(float x)
+        {
+            const float d = x - xp;
+            const float F = lnCosh(x);
+            const float y = std::abs(d) < 1.0e-4f ? std::tanh(0.5f * (x + xp)) : (F - Fp) / d;
+            xp = x; Fp = F;
+            return y;
+        }
+        void reset() { xp = Fp = 0.0f; }
+    };
 
     inline float lowFreqHz(int i)     { static const float f[4] = { 20.0f, 30.0f, 60.0f, 100.0f }; return f[juce::jlimit(0, 3, i)]; }
     inline float hiBoostHz(int i)     { static const float f[7] = { 3000.0f, 4000.0f, 5000.0f, 8000.0f, 10000.0f, 12000.0f, 16000.0f }; return f[juce::jlimit(0, 6, i)]; }
@@ -77,6 +94,7 @@ public:
 
     // Escucha solo la banda del de-esser (no se guarda en presets ni en el proyecto)
     std::atomic<bool> deessListen { false };
+    orvlic::Licensing licensing;
     std::atomic<int> eqSolo { -1 };
     std::array<float, 4096> spectrumFifo {};          // últimas muestras (después del EQ) para dibujar el espectro
     std::atomic<uint32_t> spectrumWrite { 0 };       // punto del EQ en SOLO (-1 = ninguno)
@@ -117,7 +135,15 @@ private:
 
     Filter hpf[2], low[2], mid[2], hiMid[2], high[2], loMid[2], pres[2];
     float eqCache[19] = {};
-    float state1176 = 0.0f, stateLA = 0.0f;   // reducción de ganancia actual (dB)
+    float state1176 = 0.0f, stF1176 = 0.0f, stS1176 = 0.0f, stateLA = 0.0f;   // reducción de ganancia actual (dB)
+    orvdsp::AdaaTanh adaaFet[2], adaaRadio, adaaTape[2], adaaColor[2];
+
+    // DENSITY (multibanda, compresión hacia arriba y hacia abajo)
+    juce::dsp::LinkwitzRileyFilter<float> dLp1, dHp1, dLp2, dHp2, dAp2;
+    float dEnv[3] = { 0.0f, 0.0f, 0.0f }, dGainDb[3] = { 0.0f, 0.0f, 0.0f };
+
+    // ducking del delay
+    float duckEnv = 0.0f, duckGain = 1.0f;
 
     // SFX (doubler / chorus / widener / tape sat)
     std::vector<float> sfxBuf[3];          // izquierda, derecha y centro (suma)
@@ -130,6 +156,8 @@ private:
     float lofiHold = 0.0f;  int lofiCount = 0;
 
     // de-esser
+    int64_t demoSamples = 0;
+    float demoGain = 1.0f;
     std::vector<float> listenBuf[2];
     std::vector<float> eqSoloBuf[2];
     Filter soloF[2];

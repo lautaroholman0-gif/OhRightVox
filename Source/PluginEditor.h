@@ -29,7 +29,7 @@ private:
     OhRightVoxAudioProcessor& audioProcessor;
     orv::ORVLookAndFeel lnf;   // debe ir primero: se destruye al final
 
-    juce::ToggleButton sfxOn, deessSolo, gateBypass, c76On, laOn, deessOn, pultOn, delayOn, reverbOn, delaySync;
+    juce::ToggleButton sfxOn, deessSolo, gateBypass, densOn, eqColor, c76On, laOn, deessOn, pultOn, delayOn, reverbOn, delaySync;
     juce::Slider inGain, output;
     juce::Slider gateThr, gateRel, gateAtk;
     juce::Slider eqFreq, eqGain, eqQ;
@@ -39,7 +39,9 @@ private:
     juce::Slider reverbSize, reverbDecay, reverbMix, delayDiv;
     juce::Slider sfxP2, sfxP3, sfxTone;
     juce::Slider sfxMix[7];
-    juce::Slider delayLow, delayHigh, reverbLow, reverbHigh;
+    juce::Slider delayLow, delayHigh, reverbLow, reverbHigh, delayDuck;
+    juce::Slider densDepth, densTime, densMix;
+    juce::Label delayDuckLabel, densDepthLabel, densTimeLabel, densMixLabel;
     juce::ToggleButton sfxBtn[7], sfxDry;
     juce::Slider deessAmount, deessFreq;
     juce::Slider pultLowBoost, pultLowAtten, pultHiBoost, pultHiBw, pultHiAtten;
@@ -60,11 +62,14 @@ private:
     orv::RadioList delayTypeList, reverbTypeList;
     orv::ChoiceButtons pultLowFreqButtons, pultHiFreqButtons, pultAttFreqButtons;
     juce::ComboBox presetBox, scaleBox;
+    juce::TextButton licenseButton;
+    void promptLicense();
+    void updateLicenseButton();
     juce::TextButton presetPrev { "<" }, presetNext { ">" }, presetSave { "GUARDAR" }, presetDelete { "BORRAR" };
     std::vector<std::pair<juce::String, bool>> presetEntries;   // (nombre, es de fábrica)
     orv::StereoMeter inMeter { true }, outMeter { false };
 
-    juce::Rectangle<int> sfxRect, inputRect, gateRect, eqRect, deessRect, fetRect, optoRect, delayRect, reverbRect, pultRect, outputRect;
+    juce::Rectangle<int> sfxRect, inputRect, gateRect, eqRect, deessRect, fetRect, densRect, optoRect, delayRect, reverbRect, pultRect, outputRect;
     float inShown[2] = { -100.0f, -100.0f }, outShown[2] = { -100.0f, -100.0f };
     float gr76Shown = 0.0f, grLAShown = 0.0f, grDeessShown = 0.0f;
     int selectedNode = -1;
@@ -73,6 +78,8 @@ private:
     using ButtonAttachment = juce::AudioProcessorValueTreeState::ButtonAttachment;
     std::unique_ptr<ButtonAttachment> sfxBtnAttach[7], sfxDryAttach;
     std::unique_ptr<SliderAttachment> sfxMixAttach[7];
+    std::unique_ptr<ButtonAttachment> densOnAttach, eqColorAttach;
+    std::unique_ptr<SliderAttachment> delayDuckAttach, densDepthAttach, densTimeAttach, densMixAttach;
     std::unique_ptr<ButtonAttachment> gateBypassAttach, c76OnAttach, laOnAttach, deessOnAttach, pultOnAttach, sfxOnAttach, delayOnAttach, reverbOnAttach, delaySyncAttach;
     std::unique_ptr<SliderAttachment> inGainAttach, outputAttach, gateThrAttach, gateRelAttach, gateAtkAttach,
         eqFreqAttach, eqGainAttach, eqQAttach, c76InAttach, c76OutAttach, c76AtkAttach, c76RelAttach,
