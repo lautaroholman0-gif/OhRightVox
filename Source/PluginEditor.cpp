@@ -153,6 +153,26 @@ void OhRightVoxAudioProcessorEditor::setupTooltips()
     tipL(reverbHigh, reverbHighLabel, "Saca agudos de la reverb para que suene más oscura.");
     tipL(reverbDuck, reverbDuckLabel, "La reverb baja mientras cantás y sube en los silencios.");
 
+    // botones de encendido y botones generales
+    tip(c76On, "Prende o apaga el compresor FET-76.");
+    tip(pultOn, "Prende o apaga este ecualizador.");
+    tip(densOn, "Prende o apaga DENSITY.");
+    tip(vtOn, "Prende o apaga este ecualizador.");
+    tip(laOn, "Prende o apaga el compresor OPTO-2A.");
+    tip(deessOn, "Prende o apaga el de-esser.");
+    tip(sfxOn, "Prende o apaga todos los efectos de voz.");
+    tip(delayOn, "Prende o apaga el delay.");
+    tip(reverbOn, "Prende o apaga la reverb.");
+    tip(gateBypass, "Apaga el gate.");
+    tip(bypassAll, "Apaga todo el plugin. Pasa la voz original sin procesar.");
+    tip(presetBox, "Elegí un preset. Podés guardar los tuyos.");
+    tip(presetPrev, "Preset anterior.");
+    tip(presetNext, "Preset siguiente.");
+    tip(presetSave, "Guarda la configuración actual como un preset nuevo.");
+    tip(presetDelete, "Borra el preset elegido. Solo se pueden borrar los tuyos.");
+    tip(scaleBox, "Tamaño de la ventana del plugin.");
+    tip(eqExpand, "Agranda o achica el gráfico del EQ.");
+
     // botón "?"
     tipsBtn.setTooltip(T("Prende o apaga estos carteles de ayuda."));
 }
@@ -606,7 +626,7 @@ OhRightVoxAudioProcessorEditor::OhRightVoxAudioProcessorEditor(OhRightVoxAudioPr
     setupTooltips();
     {
         const auto tipFile = audioProcessor.presetFolder().getParentDirectory().getChildFile("tooltips_off.txt");
-        tipWin = std::make_unique<orv::OrvTooltipWindow>(this, 2000);
+        tipWin = std::make_unique<orv::OrvTooltipWindow>(this, 1000);
         tipWin->alwaysOn = &tipsBtn;
         tipWin->enabled = ! tipFile.existsAsFile();
         addAndMakeVisible(tipsBtn);
