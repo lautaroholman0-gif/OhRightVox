@@ -46,6 +46,34 @@ namespace orv
     class ORVLookAndFeel : public juce::LookAndFeel_V4
     {
     public:
+        // cartel de ayuda: ventanita chica, translúcida, con el borde violeta
+        static juce::TextLayout tipLayout (const juce::String& text, float maxW)
+        {
+            juce::AttributedString a;
+            a.setJustification (juce::Justification::topLeft);
+            a.append (text, font (12.5f, false), col::text);
+            juce::TextLayout l;
+            l.createLayout (a, maxW);
+            return l;
+        }
+        juce::Rectangle<int> getTooltipBounds (const juce::String& tipText, juce::Point<int> screenPos, juce::Rectangle<int> parentArea) override
+        {
+            const auto l = tipLayout (tipText, 250.0f);
+            const int w = (int) std::ceil (l.getWidth()) + 22, h = (int) std::ceil (l.getHeight()) + 16;
+            return juce::Rectangle<int> (screenPos.x > parentArea.getCentreX() ? screenPos.x - w - 12 : screenPos.x + 14,
+                                         screenPos.y + h + 22 > parentArea.getBottom() ? screenPos.y - h - 6 : screenPos.y + 20, w, h)
+                       .constrainedWithin (parentArea);
+        }
+        void drawTooltip (juce::Graphics& g, const juce::String& text, int width, int height) override
+        {
+            auto r = juce::Rectangle<float> (0.0f, 0.0f, (float) width, (float) height).reduced (0.5f);
+            g.setColour (juce::Colour (0xcc101015));
+            g.fillRoundedRectangle (r, 7.0f);
+            g.setColour (juce::Colour (0xb09061ff));
+            g.drawRoundedRectangle (r, 7.0f, 1.0f);
+            tipLayout (text, 250.0f).draw (g, juce::Rectangle<float> (11.0f, 8.0f, (float) width - 22.0f, (float) height - 16.0f));
+        }
+
         ORVLookAndFeel()
         {
             setColour (juce::PopupMenu::backgroundColourId, col::panelTop);
@@ -325,9 +353,33 @@ namespace orv
         }
     };
 
+    // Ventana de ayuda: busca el texto en el control y en sus "padres" (así también sale sobre el valor o el nombre de una perilla)
+    class OrvTooltipWindow : public juce::TooltipWindow
+    {
+    public:
+        OrvTooltipWindow (juce::Component* parent, int delayMs) : juce::TooltipWindow (parent, delayMs) { setOpaque (false); }
+        bool enabled = true;
+        juce::Component* alwaysOn = nullptr;   // el botón "?" siempre explica qué hace
+        juce::String getTipFor (juce::Component& c) override
+        {
+            if (juce::ModifierKeys::currentModifiers.isAnyMouseButtonDown()) return {};
+            for (auto* p = &c; p != nullptr; p = p->getParentComponent())
+            {
+                if (p != &c && p->getParentComponent() == nullptr) break;   // la ventana principal solo cuenta si el mouse está justo sobre ella
+                if (! enabled && p != alwaysOn) continue;
+                if (auto* t = dynamic_cast<juce::TooltipClient*> (p))
+                {
+                    const auto s = t->getTooltip();
+                    if (s.isNotEmpty()) return s;
+                }
+            }
+            return {};
+        }
+    };
+
     //==========================================================================
     // Medidor estéreo vertical. Con showZone dibuja la zona óptima para grabar voces (-18 a -12 dB).
-    class StereoMeter : public juce::Component
+    class StereoMeter : public juce::Component, public juce::SettableTooltipClient
     {
     public:
         explicit StereoMeter (bool zone) : showZone (zone) {}
@@ -401,7 +453,7 @@ namespace orv
 
     //==========================================================================
     // VU de aguja con bisel negro y cara crema (reducción de ganancia; reposa a la derecha)
-    class VuMeter : public juce::Component
+    class VuMeter : public juce::Component, public juce::SettableTooltipClient
     {
     public:
         explicit VuMeter (juce::String cap) : caption (std::move (cap)) {}
@@ -481,9 +533,17 @@ namespace orv
 
     //==========================================================================
     // Botones grandes en fila (ratio, modo compresor)
-    class ChoiceButtons : public juce::Component
+    class ChoiceButtons : public juce::Component, public juce::TooltipClient
     {
     public:
+        juce::StringArray tips;   // un texto de ayuda por opción
+        juce::String getTooltip() override
+        {
+            const int n = labels.size();
+            if (n <= 0 || tips.isEmpty()) return {};
+            const int idx = juce::jlimit (0, n - 1, (int) ((float) getMouseXYRelative().x / ((float) getWidth() / (float) n)));
+            return tips[juce::jmin (idx, tips.size() - 1)];
+        }
         ChoiceButtons (OhRightVoxAudioProcessor& p, juce::String paramId, juce::StringArray names, juce::Colour c, bool lightPanel = false, float fontSize = 13.0f)
             : proc (p), id (std::move (paramId)), labels (std::move (names)), accent (c), light (lightPanel), fs (fontSize) {}
 
@@ -541,9 +601,17 @@ namespace orv
 
     //==========================================================================
     // Lista vertical con punto indicador (tipo de delay / de reverb)
-    class RadioList : public juce::Component
+    class RadioList : public juce::Component, public juce::TooltipClient
     {
     public:
+        juce::StringArray tips;   // un texto de ayuda por opción
+        juce::String getTooltip() override
+        {
+            const int n = labels.size();
+            if (n <= 0 || tips.isEmpty()) return {};
+            const int idx = juce::jlimit (0, n - 1, (int) ((float) getMouseXYRelative().y / ((float) getHeight() / (float) n)));
+            return tips[juce::jmin (idx, tips.size() - 1)];
+        }
         RadioList (OhRightVoxAudioProcessor& p, juce::String paramId, juce::StringArray names, juce::Colour c)
             : proc (p), id (std::move (paramId)), labels (std::move (names)), accent (c) {}
 
@@ -591,7 +659,7 @@ namespace orv
     };
 
     //==========================================================================
-    class GraphBase : public juce::Component
+    class GraphBase : public juce::Component, public juce::SettableTooltipClient
     {
     public:
         GraphBase (OhRightVoxAudioProcessor& p, juce::Colour c) : proc (p), accent (c) {}
@@ -856,7 +924,7 @@ namespace orv
                     else
                         for (int k = juce::jmax (1, (int) b0); k <= juce::jmin (N / 2 - 1, (int) b1); ++k)
                             v = juce::jmax (v, spec[k]);
-                    const float y = juce::jmap (juce::jlimit (-90.0f, -20.0f, v), -90.0f, -20.0f, r.getBottom(), r.getY());
+                    const float y = juce::jmap (juce::jlimit (-80.0f, -20.0f, v), -80.0f, -20.0f, r.getBottom(), r.getY());   // piso: el ruido muy bajito no se dibuja
                     const float h = r.getBottom() - y;
                     if (h < 1.5f) continue;
                     const float bw = juce::jmax (1.5f, slot - 1.5f);
@@ -1031,7 +1099,8 @@ namespace orv
 
         void mouseDoubleClick (const juce::MouseEvent& e) override
         {
-            const int i = hitTest (e.position);
+            int i = hitTest (e.position);
+            if (i >= 0 && nodePos (i).getDistanceFrom (e.position) > 10.0f) i = -1;   // solo el centro del punto lo resetea
             if (i < 0) { if (onToggleBig) onToggleBig(); return; }
             const auto n = node (i);
             if (n.gain) { resetParam (n.gain); resetParam (n.q); }
@@ -1061,7 +1130,7 @@ namespace orv
             {
                 float db = juce::Decibels::gainToDecibels (fftBuf[k] / 512.0f, -100.0f);
                 const float f = (float) ((double) k * sr0 / (double) N);
-                db += 4.5f * std::log2 (juce::jmax (f, 20.0f) / 1000.0f);
+                db += 3.0f * std::log2 (juce::jmax (f, 20.0f) / 1000.0f);
                 spec[k] += (db - spec[k]) * (db > spec[k] ? 0.55f : 0.10f);
             }
         }

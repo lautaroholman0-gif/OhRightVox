@@ -25,6 +25,138 @@ namespace
     const ToText ms0 = [](double v) { return juce::String(juce::roundToInt(v)) + " ms"; };
 }
 
+namespace
+{
+    juce::String T(const char* s) { return juce::String::fromUTF8(s); }
+}
+
+juce::String OhRightVoxAudioProcessorEditor::getTooltip()
+{
+    const auto p = getMouseXYRelative();
+    if (p.y < 52)
+        return T("Doble clic: apaga o prende la animación.");
+    const auto bars = juce::Rectangle<float>((float) densRect.getX() + 12.0f, (float) densRect.getY() + 262.0f, 88.0f, 166.0f);
+    if (bars.contains(p.toFloat()))
+        return T("Muestran qué está haciendo en graves, medios y agudos. Hacia arriba sube, hacia abajo baja.");
+    return {};
+}
+
+void OhRightVoxAudioProcessorEditor::setupTooltips()
+{
+    auto tip = [](juce::SettableTooltipClient& c, const char* txt) { c.setTooltip(T(txt)); };
+    auto tipL = [](juce::SettableTooltipClient& c, juce::Label& l, const char* txt)
+    {
+        c.setTooltip(T(txt)); l.setTooltip(T(txt)); l.setInterceptsMouseClicks(true, false);
+    };
+
+    // general
+    tipL(inGain, inGainLabel, "Ajustá primero el preamplificador de tu placa hasta que la voz llegue a la zona indicada (-18 a -12 dB). Si le falta un poquito, terminá de ajustarlo con este fader.");
+    tip(inMeter, "Nivel de la voz que entra. Si toca el rojo, bajá el INPUT GAIN.");
+    tipL(output, outputLabel, "Volumen final de salida. Se aplica al final de toda la cadena.");
+
+    // noise gate
+    tipL(gateThr, gateThrLabel, "Volumen por debajo del cual el gate corta. Subilo hasta que desaparezca el ruido de fondo.");
+    tipL(gateRel, gateRelLabel, "Cuánto tarda en cerrarse cuando dejás de cantar. Muy corto corta las colas.");
+    tipL(gateAtk, gateAtkLabel, "Cuánto tarda en abrirse cuando empezás a cantar. Más corto = más natural.");
+
+    // eq
+    tip(eqGraph, "Doble clic en un lugar vacío: agranda el EQ. Otro doble clic: vuelve.");
+    tip(eqColor, "Agrega saturación suave tipo consola. Da cuerpo y pegada.");
+    tipL(eqQ, eqQLabel, "Ancho de la campana. Más alto = más angosto y preciso.");
+
+    // de-esser
+    tip(deessWide, "Apagado: baja solo las eses. Prendido: baja toda la voz cuando hay una ese.");
+    tip(deessSolo, "Escuchás solo la zona de las eses, para encontrar la frecuencia exacta.");
+    tipL(deessAmount, deessAmountLabel, "Qué tan fuerte baja las eses. Subilo de a poco.");
+    tipL(deessFreq, deessFreqLabel, "Dónde están tus eses. Casi siempre entre 5 y 8 kHz.");
+
+    // FET-76
+    tip(vu1176, "Muestra cuánto está comprimiendo la voz.");
+    tipL(c76In, c76InLabel, "Cuánta señal entra al compresor. Más input = más compresión.");
+    tipL(c76Out, c76OutLabel, "Volumen de salida del compresor, para compensar lo que comprimió.");
+    tipL(c76Atk, c76AtkLabel, "Qué tan rápido empieza a comprimir. Más lento deja pasar el golpe de la voz.");
+    tipL(c76Rel, c76RelLabel, "Qué tan rápido suelta la compresión. Más corto = más energía y pegada.");
+    for (auto* t : { "Intensidad de la compresión. 4 suave, 20 casi limitador.", "Intensidad de la compresión. 4 suave, 20 casi limitador.",
+                     "Intensidad de la compresión. 4 suave, 20 casi limitador.", "Intensidad de la compresión. 4 suave, 20 casi limitador.",
+                     "Todos los botones del 1176 a la vez: compresión muy agresiva y sucia." })
+        ratioButtons.tips.add(T(t));
+
+    // Pultec
+    tipL(pultHiBw, pultHiBwLabel, "Ancho del refuerzo de agudos. Más bajo = más ancho y suave.");
+
+    // density
+    tipL(densAmt, densAmtLabel, "Cuánto efecto aplica. Sube lo suave y baja lo fuerte, para una voz más pareja y presente.");
+    for (int i = 0; i < 3; ++i) densSpeedB.tips.add(T("Velocidad de reacción. FAST es más marcado, SLOW más natural."));
+
+    // TUBE-5
+    tip(vtLoCutF, "Frecuencia desde la que corta los graves.");
+    tipL(vtLoCut, vtLoCutLabel, "Cuánto corta de graves en esa frecuencia.");
+    tip(vtLoBoostF, "Frecuencia de graves que se refuerza.");
+    tipL(vtLoBoost, vtLoBoostLabel, "Cuánto refuerza los graves.");
+    tip(vtMidF, "Frecuencia de medios que se recorta.");
+    tipL(vtMid, vtMidLabel, "Cuánto recorta esos medios. Sirve para sacar nasalidad o aspereza.");
+    tip(vtHiBoostF, "Frecuencia de agudos que se refuerza.");
+    tipL(vtHiBoost, vtHiBoostLabel, "Cuánto refuerza los agudos.");
+    tip(vtHiCutF, "Frecuencia desde la que corta los agudos.");
+    tipL(vtHiCut, vtHiCutLabel, "Cuánto corta de agudos.");
+    tipL(vtHfQ, vtHfQLabel, "Ancho del refuerzo de agudos. Más alto = más angosto.");
+    tipL(vtIn, vtInLabel, "Cuánta señal entra a la válvula. Más nivel = más calor y color.");
+
+    // OPTO-2A
+    tipL(laGain, laGainLabel, "Volumen de salida, para compensar lo que comprimió.");
+    tipL(laPeak, laPeakLabel, "Cuánto comprime. Más alto = más compresión.");
+    modeButtons.tips.add(T("Modo compresor: suave y natural."));
+    modeButtons.tips.add(T("Modo limitador: más firme y marcado."));
+
+    // SFX
+    tip(sfxDry, "Mantiene la voz original en la mezcla. Apagado, se escuchan solo los efectos.");
+    static const char* sfxTips[7] = {
+        "Doblaje: dos copias muy cercanas que simulan una segunda toma.",
+        "Tres voces ligeramente movidas que ensanchan la voz.",
+        "Ensancha la voz hacia los costados.",
+        "Eco muy corto, tipo rebote de pared.",
+        "Sonido sucio y degradado, estilo cassette viejo.",
+        "Sonido de radio o teléfono, con los graves y los agudos recortados.",
+        "Saturación cálida tipo cinta." };
+    for (int i = 0; i < 7; ++i)
+    {
+        tip(sfxBtn[i], sfxTips[i]);
+        tip(sfxMix[i], "Cuánto se mezcla este efecto con la voz.");
+    }
+    tipL(sfxP2, sfxP2Label, "Qué tan abierto hacia los costados quedan las copias.");
+    tipL(sfxP3, sfxP3Label, "Cuánto se mueven las copias, para que suenen naturales.");
+    tipL(sfxTone, sfxToneLabel, "Brillo de las copias. Más bajo = más oscuras, para que no compitan con la voz.");
+
+    // delay
+    tip(delaySync, "Prendido: el tiempo sigue el tempo del proyecto. Apagado: lo elegís en milisegundos.");
+    delayTap.setTooltip(T("Tocalo al ritmo que quieras para marcar el tiempo del delay."));
+    tipL(delayTime, delayTimeLabel, "Tiempo entre repeticiones, en milisegundos.");
+    tipL(delayDiv, delayDivLabel, "Largo de la repetición en notas (1/4, 1/8, etc.) cuando SYNC está prendido.");
+    for (auto* t : { "Delay cálido: las repeticiones se oscurecen y saturan.", "Delay oscuro y suave.", "Delay limpio y exacto.",
+                     "Las repeticiones rebotan de un lado a otro." })
+        delayTypeList.tips.add(T(t));
+    tipL(delayFeedback, delayFeedbackLabel, "Cuántas veces se repite. Muy alto se acumula.");
+    tipL(delayMix, delayMixLabel, "Cuánto delay se mezcla con la voz.");
+    tipL(delayLow, delayLowLabel, "Saca graves de las repeticiones para que no ensucien.");
+    tipL(delayHigh, delayHighLabel, "Saca agudos de las repeticiones para que queden más atrás.");
+    tipL(delayDuck, delayDuckLabel, "El delay baja mientras cantás y sube en los silencios, para dejar la voz limpia.");
+
+    // reverb
+    tipL(reverbSize, reverbSizeLabel, "Tamaño del espacio. Más grande = más abierto y oscuro.");
+    tipL(reverbDecay, reverbDecayLabel, "Cuánto dura la cola de la reverb.");
+    tipL(reverbPre, reverbPreLabel, "Tiempo antes de que entre la reverb. Más tiempo separa la reverb de la voz y la deja más clara.");
+    tipL(reverbMix, reverbMixLabel, "Cuánta reverb se mezcla con la voz.");
+    for (auto* t : { "Brillante y densa. Muy usada en voces.", "Sala grande, cola larga.", "Cuarto chico y cálido.", "Ambiente corto, casi sin cola." })
+        reverbTypeList.tips.add(T(t));
+    tipL(reverbLow, reverbLowLabel, "Saca graves de la reverb para que no ensucie.");
+    tipL(reverbHigh, reverbHighLabel, "Saca agudos de la reverb para que suene más oscura.");
+    tipL(reverbDuck, reverbDuckLabel, "La reverb baja mientras cantás y sube en los silencios.");
+
+    // botón "?"
+    tipsBtn.setTooltip(T("Prende o apaga estos carteles de ayuda."));
+}
+
+
 OhRightVoxAudioProcessorEditor::OhRightVoxAudioProcessorEditor(OhRightVoxAudioProcessor& p)
     : AudioProcessorEditor(&p), audioProcessor(p),
       eqGraph(p), gateGraph(p), deessGraph(p), pultGraph(p),
@@ -391,6 +523,10 @@ OhRightVoxAudioProcessorEditor::OhRightVoxAudioProcessorEditor(OhRightVoxAudioPr
     // los tres controles del EQ siguen al punto elegido en el gráfico
     eqGraph.onSelect = [this](int i) { selectEqNode(i); };
     eqGraph.onToggleBig = [this] { eqBig = ! eqBig; resized(); repaint(); };
+    addAndMakeVisible(eqExpand);
+    eqExpand.setColour(juce::TextButton::buttonColourId, juce::Colour(0xcc131316));
+    eqExpand.setColour(juce::TextButton::textColourOffId, col::text);
+    eqExpand.onClick = [this] { eqBig = ! eqBig; resized(); repaint(); };
     selectEqNode(2);
 
     for (auto* b : { &gateBypass, &vtOn, &densOn, &c76On, &laOn, &deessOn, &pultOn, &delayOn, &reverbOn, &delaySync, &sfxOn })
@@ -464,6 +600,31 @@ OhRightVoxAudioProcessorEditor::OhRightVoxAudioProcessorEditor(OhRightVoxAudioPr
     setSize(1788, 800);
     setScaleFactor(scales[juce::jlimit(0, 4, scaleBox.getSelectedId() - 1)]);
     loadBarFrames();
+
+    // carteles de ayuda (aparecen al dejar el mouse quieto sobre un control)
+    setupTooltips();
+    {
+        const auto tipFile = audioProcessor.presetFolder().getParentDirectory().getChildFile("tooltips_off.txt");
+        tipWin = std::make_unique<orv::OrvTooltipWindow>(this, 650);
+        tipWin->alwaysOn = &tipsBtn;
+        tipWin->enabled = ! tipFile.existsAsFile();
+        addAndMakeVisible(tipsBtn);
+        auto paintTipsBtn = [this]
+        {
+            tipsBtn.setColour(juce::TextButton::buttonColourId, tipWin->enabled ? juce::Colour(0xff9061ff) : col::well);
+            tipsBtn.setColour(juce::TextButton::textColourOffId, tipWin->enabled ? juce::Colours::white : col::dim);
+            tipsBtn.repaint();
+        };
+        paintTipsBtn();
+        tipsBtn.onClick = [this, tipFile, paintTipsBtn]
+        {
+            tipWin->enabled = ! tipWin->enabled;
+            tipFile.getParentDirectory().createDirectory();
+            if (tipWin->enabled) tipFile.deleteFile(); else tipFile.replaceWithText("off");
+            tipWin->hideTip();
+            paintTipsBtn();
+        };
+    }
     startTimerHz(30);
 }
 
@@ -968,6 +1129,7 @@ void OhRightVoxAudioProcessorEditor::resized()
     scaleBox.setBounds(168, 10, 120, 32);
     licenseButton.setBounds(296, 10, 150, 32);
     bypassAll.setBounds(getWidth() - 8 - 478 - 118, 10, 108, 32);
+    tipsBtn.setBounds(getWidth() - 8 - 478 - 118 - 36, 10, 28, 32);
 
     // barra de presets (arriba a la derecha)
     {
@@ -1010,6 +1172,9 @@ void OhRightVoxAudioProcessorEditor::resized()
         eqGraph.toFront(false);
     }
     else eqGraph.setBounds(eqRect.getX() + 12, eqRect.getY() + 34, eqRect.getWidth() - 24, eqGraphH);
+    eqExpand.setButtonText(eqBig ? "[ - ]" : "[ + ]");
+    eqExpand.setBounds(eqGraph.getRight() - 44, eqGraph.getY() + 4, 40, 20);
+    eqExpand.toFront(false);
     eqColor.setBounds(eqRect.getRight() - 84, eqRect.getY() + 8, 74, 24);
     {
         juce::Slider* ks[3] = { &eqFreq, &eqGain, &eqQ };

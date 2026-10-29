@@ -4,10 +4,12 @@
 #include "UIComponents.h"
 
 class OhRightVoxAudioProcessorEditor : public juce::AudioProcessorEditor,
+                                       public juce::TooltipClient,
                                        private juce::Timer
 {
 public:
     explicit OhRightVoxAudioProcessorEditor(OhRightVoxAudioProcessor&);
+    juce::String getTooltip() override;
     ~OhRightVoxAudioProcessorEditor() override;
     void paint(juce::Graphics&) override;
     void resized() override;
@@ -30,6 +32,10 @@ private:
     orv::ORVLookAndFeel lnf;   // debe ir primero: se destruye al final
 
     bool eqBig = false;
+    std::unique_ptr<orv::OrvTooltipWindow> tipWin;
+    juce::TextButton tipsBtn { "?" };
+    void setupTooltips();
+    juce::TextButton eqExpand { "[ + ]" };
     juce::ToggleButton bypassAll, deessWide;
     std::unique_ptr<juce::AudioProcessorValueTreeState::ButtonAttachment> deessWideAttach;
     std::unique_ptr<juce::AudioProcessorValueTreeState::ButtonAttachment> bypassAllAttach;
