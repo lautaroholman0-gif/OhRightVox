@@ -29,7 +29,9 @@ private:
     OhRightVoxAudioProcessor& audioProcessor;
     orv::ORVLookAndFeel lnf;   // debe ir primero: se destruye al final
 
-    juce::ToggleButton bypassAll;
+    bool eqBig = false;
+    juce::ToggleButton bypassAll, deessWide;
+    std::unique_ptr<juce::AudioProcessorValueTreeState::ButtonAttachment> deessWideAttach;
     std::unique_ptr<juce::AudioProcessorValueTreeState::ButtonAttachment> bypassAllAttach;
     juce::ToggleButton sfxOn, deessSolo, gateBypass, vtOn, densOn, eqColor, c76On, laOn, deessOn, pultOn, delayOn, reverbOn, delaySync;
     juce::Slider inGain, output;
@@ -41,7 +43,11 @@ private:
     juce::Slider reverbSize, reverbDecay, reverbMix, delayDiv;
     juce::Slider sfxP2, sfxP3, sfxTone;
     juce::Slider sfxMix[7];
-    juce::Slider delayLow, delayHigh, reverbLow, reverbHigh, delayDuck;
+    juce::Slider delayLow, delayHigh, reverbLow, reverbHigh, delayDuck, reverbPre, reverbDuck;
+    juce::Label reverbPreLabel, reverbDuckLabel;
+    juce::TextButton delayTap { "TAP" };
+    double lastTapMs = 0.0;
+    std::unique_ptr<juce::AudioProcessorValueTreeState::SliderAttachment> reverbPreAttach, reverbDuckAttach;
     juce::Slider densAmt;
     orv::ChoiceButtons densSpeedB;
     juce::Slider vtLoCut, vtLoBoost, vtMid, vtHiBoost, vtHfQ, vtHiCut, vtIn;

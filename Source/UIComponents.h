@@ -809,6 +809,7 @@ namespace orv
         explicit EqGraph (OhRightVoxAudioProcessor& p) : GraphBase (p, col::teal) {}
 
         std::function<void (int)> onSelect;
+        std::function<void ()> onToggleBig;   // doble clic en un lugar vacío: agrandar / achicar
         void setSelected (int i) { selected = i; repaint(); }
 
         void paint (juce::Graphics& g) override
@@ -877,11 +878,11 @@ namespace orv
             const bool hpfOn = param ("hpfOn") > 0.5f;
             auto cHpf  = C::makeHighPass (sr, param ("hpfFreq"), 0.7071f);
             auto cLow  = C::makeLowShelf (sr, param ("eqLowFreq"), param ("eqLowQ"), gain (param ("eqLowGain")));
-            auto cMid  = C::makePeakFilter (sr, param ("eqMidFreq"), param ("eqMidQ"), gain (param ("eqMidGain")));
-            auto cHiM  = C::makePeakFilter (sr, param ("eqHiMidFreq"), param ("eqHiMidQ"), gain (param ("eqHiMidGain")));
+            auto cMid  = orvdsp::peakMatched (sr, param ("eqMidFreq"), param ("eqMidQ"), gain (param ("eqMidGain")));
+            auto cHiM  = orvdsp::peakMatched (sr, param ("eqHiMidFreq"), param ("eqHiMidQ"), gain (param ("eqHiMidGain")));
             auto cHigh = C::makeHighShelf (sr, param ("eqHighFreq"), param ("eqHighQ"), gain (param ("eqHighGain")));
-            auto cLoM  = C::makePeakFilter (sr, param ("eqLoMidFreq"), param ("eqLoMidQ"), gain (param ("eqLoMidGain")));
-            auto cPres = C::makePeakFilter (sr, param ("eqPresFreq"), param ("eqPresQ"), gain (param ("eqPresGain")));
+            auto cLoM  = orvdsp::peakMatched (sr, param ("eqLoMidFreq"), param ("eqLoMidQ"), gain (param ("eqLoMidGain")));
+            auto cPres = orvdsp::peakMatched (sr, param ("eqPresFreq"), param ("eqPresQ"), gain (param ("eqPresGain")));
 
             juce::Path curve;
             const float y0 = yDb (0.0f);
@@ -1031,7 +1032,7 @@ namespace orv
         void mouseDoubleClick (const juce::MouseEvent& e) override
         {
             const int i = hitTest (e.position);
-            if (i < 0) return;
+            if (i < 0) { if (onToggleBig) onToggleBig(); return; }
             const auto n = node (i);
             if (n.gain) { resetParam (n.gain); resetParam (n.q); }
             else        { beginGesture ("hpfOn"); setParam01 ("hpfOn", param ("hpfOn") > 0.5f ? 0.0f : 1.0f); endGesture ("hpfOn"); }

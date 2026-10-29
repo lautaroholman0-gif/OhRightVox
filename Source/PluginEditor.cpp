@@ -50,6 +50,26 @@ OhRightVoxAudioProcessorEditor::OhRightVoxAudioProcessorEditor(OhRightVoxAudioPr
     setupPower(delayOn, col::teal);
     setupPower(sfxOn, col::coral);
     setupPower(reverbOn, col::magenta);
+    addAndMakeVisible(delayTap);
+    delayTap.setColour(juce::TextButton::buttonColourId, col::well);
+    delayTap.setColour(juce::TextButton::textColourOffId, col::dim);
+    delayTap.onClick = [this]
+    {
+        const double now = juce::Time::getMillisecondCounterHiRes();
+        const double dt = now - lastTapMs;
+        lastTapMs = now;
+        if (dt < 120.0 || dt > 1500.0) return;   // primer toque (o muy lento): solo marca el tiempo
+        if (auto* sy = audioProcessor.parameters.getParameter("delaySync"))
+            if (sy->getValue() > 0.5f) sy->setValueNotifyingHost(0.0f);   // el tap usa tiempo libre
+        if (auto* pt = audioProcessor.parameters.getParameter("delayTime"))
+            pt->setValueNotifyingHost(pt->convertTo0to1((float) juce::jlimit(20.0, 1000.0, dt)));
+    };
+    deessWide.setButtonText("WIDE");
+    deessWide.setColour(juce::ToggleButton::tickColourId, juce::Colour(0xff9061ff));
+    deessWide.setMouseCursor(juce::MouseCursor::PointingHandCursor);
+    deessWide.setTooltip("Apagado: baja solo las eses. Prendido (WIDE): baja toda la voz cuando hay una ese.");
+    addAndMakeVisible(deessWide);
+    deessWideAttach = std::make_unique<juce::AudioProcessorValueTreeState::ButtonAttachment>(audioProcessor.parameters, "deessWide", deessWide);
     deessSolo.setButtonText("SOLO");
     deessSolo.setColour(juce::ToggleButton::tickColourId, col::amber);
     deessSolo.setMouseCursor(juce::MouseCursor::PointingHandCursor);
@@ -151,7 +171,9 @@ OhRightVoxAudioProcessorEditor::OhRightVoxAudioProcessorEditor(OhRightVoxAudioPr
     setupKnob(delayHigh, delayHighLabel, "HIGH CUT", col::teal);
     setupKnob(reverbLow, reverbLowLabel, "LOW CUT", col::magenta);
     setupKnob(reverbHigh, reverbHighLabel, "HIGH CUT", col::magenta);
-    for (auto* k : { &delayLow, &delayHigh, &reverbLow, &reverbHigh, &delayDuck })
+    setupKnob(reverbPre, reverbPreLabel, "PRE-DLY", col::magenta);
+    setupKnob(reverbDuck, reverbDuckLabel, "DUCK", col::magenta);
+    for (auto* k : { &delayLow, &delayHigh, &reverbLow, &reverbHigh, &delayDuck, &reverbPre, &reverbDuck, &reverbSize, &reverbDecay })
         k->setTextBoxStyle(juce::Slider::TextBoxBelow, false, 62, 20);
     {
         static const char* names[7] = { "DOUBLE", "CHORUS", "WIDE", "SLAP", "LO-FI", "RADIO", "TAPE" };
@@ -294,6 +316,8 @@ OhRightVoxAudioProcessorEditor::OhRightVoxAudioProcessorEditor(OhRightVoxAudioPr
     delayHighAttach = att("delayHigh", delayHigh);
     reverbLowAttach = att("reverbLow", reverbLow);
     reverbHighAttach = att("reverbHigh", reverbHigh);
+    reverbPreAttach = att("reverbPre", reverbPre);
+    reverbDuckAttach = att("reverbDuck", reverbDuck);
     deessFreqAttach = att("deessFreq", deessFreq);
     pultLowFreqAttach = att("pultLowFreq", pultLowFreqS);
     pultHiFreqAttach = att("pultHiFreq", pultHiFreqS);
@@ -323,7 +347,8 @@ OhRightVoxAudioProcessorEditor::OhRightVoxAudioProcessorEditor(OhRightVoxAudioPr
         };
         steps(vtLoCutF, lcF); steps(vtLoBoostF, lbF); steps(vtMidF, mF); steps(vtHiBoostF, hbF); steps(vtHiCutF, hcF);
     }
-    for (auto* k : { &delayDuck, &densAmt })
+    fmt(reverbPre, ms0, plain);
+    for (auto* k : { &delayDuck, &densAmt, &reverbDuck })
         fmt(*k, [](double v) { return juce::String(juce::roundToInt(v)) + " %"; }, plain);
     fmt(inGain, dB1, plain);
     fmt(output, dB1, plain);
@@ -365,6 +390,7 @@ OhRightVoxAudioProcessorEditor::OhRightVoxAudioProcessorEditor(OhRightVoxAudioPr
 
     // los tres controles del EQ siguen al punto elegido en el gráfico
     eqGraph.onSelect = [this](int i) { selectEqNode(i); };
+    eqGraph.onToggleBig = [this] { eqBig = ! eqBig; resized(); repaint(); };
     selectEqNode(2);
 
     for (auto* b : { &gateBypass, &vtOn, &densOn, &c76On, &laOn, &deessOn, &pultOn, &delayOn, &reverbOn, &delaySync, &sfxOn })
@@ -691,13 +717,13 @@ void OhRightVoxAudioProcessorEditor::refreshModuleLook()
                                       &delayMix, &delayMixLabel, &delayTypeList, &delaySync,
                                       &delayLow, &delayLowLabel, &delayHigh, &delayHighLabel, &delayDuck, &delayDuckLabel });
     apply(reverbOn.getToggleState(), { &reverbSize, &reverbSizeLabel, &reverbDecay, &reverbDecayLabel, &reverbMix, &reverbMixLabel, &reverbTypeList,
-                                       &reverbLow, &reverbLowLabel, &reverbHigh, &reverbHighLabel });
+                                       &reverbLow, &reverbLowLabel, &reverbHigh, &reverbHighLabel, &reverbPre, &reverbPreLabel, &reverbDuck, &reverbDuckLabel });
     if (! deessOn.getToggleState() && deessSolo.getToggleState())
     {
         deessSolo.setToggleState(false, juce::dontSendNotification);
         audioProcessor.deessListen = false;
     }
-    apply(deessOn.getToggleState(), { &deessGraph, &deessSolo, &deessAmount, &deessAmountLabel, &deessFreq, &deessFreqLabel });
+    apply(deessOn.getToggleState(), { &deessGraph, &deessSolo, &deessWide, &deessAmount, &deessAmountLabel, &deessFreq, &deessFreqLabel });
     apply(pultOn.getToggleState(), { &pultGraph, &pultLowFreqS, &pultHiFreqS, &pultAttFreqS, &pultSecLabel[0], &pultSecLabel[1], &pultSecLabel[2],
                                      &pultLowBoost, &pultLowBoostLabel, &pultLowAtten, &pultLowAttenLabel,
                                      &pultHiBoost, &pultHiBoostLabel, &pultHiBw, &pultHiBwLabel, &pultHiAtten, &pultHiAttenLabel });
@@ -978,7 +1004,12 @@ void OhRightVoxAudioProcessorEditor::resized()
 
     // PARAMETRIC EQ
     const int eqGraphH = eqRect.getHeight() - 34 - 166;
-    eqGraph.setBounds(eqRect.getX() + 12, eqRect.getY() + 34, eqRect.getWidth() - 24, eqGraphH);
+    if (eqBig)   // visor grande: tapa toda la zona de trabajo (doble clic en un lugar vacío para volver)
+    {
+        eqGraph.setBounds(margin, top, getWidth() - 2 * margin, h);
+        eqGraph.toFront(false);
+    }
+    else eqGraph.setBounds(eqRect.getX() + 12, eqRect.getY() + 34, eqRect.getWidth() - 24, eqGraphH);
     eqColor.setBounds(eqRect.getRight() - 84, eqRect.getY() + 8, 74, 24);
     {
         juce::Slider* ks[3] = { &eqFreq, &eqGain, &eqQ };
@@ -996,6 +1027,7 @@ void OhRightVoxAudioProcessorEditor::resized()
         const auto m = deessRect;
         deessOn.setBounds(m.getX() + 6, m.getY() + 7, 28, 28);
         deessSolo.setBounds(m.getRight() - 84, m.getY() + 8, 74, 24);
+        deessWide.setBounds(m.getRight() - 162, m.getY() + 8, 74, 24);
         deessGraph.setBounds(m.getX() + 10, m.getY() + 40, 150, 82);
         juce::Slider* ks[2] = { &deessAmount, &deessFreq };
         juce::Label* ls[2] = { &deessAmountLabel, &deessFreqLabel };
@@ -1132,6 +1164,7 @@ void OhRightVoxAudioProcessorEditor::resized()
         const int kw = 84;
         delayOn.setBounds(m.getX() + 8, m.getY() + 5, 28, 28);
         delaySync.setBounds(m.getRight() - 66, m.getY() + 8, 58, 24);
+        delayTap.setBounds(m.getRight() - 52, m.getY() + 33, 44, 18);
         delayTimeLabel.setBounds(m.getX() + 6, m.getY() + 36, kw, 14);
         delayTime.setBounds(m.getX() + 6, m.getY() + 50, kw, 84);
         delayDivLabel.setBounds(m.getX() + 6, m.getY() + 36, kw, 14);
@@ -1155,16 +1188,21 @@ void OhRightVoxAudioProcessorEditor::resized()
         const auto m = reverbRect;
         const int kw = 84;
         reverbOn.setBounds(m.getX() + 8, m.getY() + 5, 28, 28);
-        reverbSizeLabel.setBounds(m.getX() + 6, m.getY() + 36, kw, 14);
-        reverbSize.setBounds(m.getX() + 6, m.getY() + 50, kw, 84);
-        reverbDecayLabel.setBounds(m.getX() + 94, m.getY() + 36, kw, 14);
-        reverbDecay.setBounds(m.getX() + 94, m.getY() + 50, kw, 84);
+        const int k3 = 60;
+        reverbSizeLabel.setBounds(m.getX() + 4, m.getY() + 36, k3, 14);
+        reverbSize.setBounds(m.getX() + 4, m.getY() + 50, k3, 84);
+        reverbDecayLabel.setBounds(m.getX() + 64, m.getY() + 36, k3, 14);
+        reverbDecay.setBounds(m.getX() + 64, m.getY() + 50, k3, 84);
+        reverbPreLabel.setBounds(m.getX() + 124, m.getY() + 36, k3, 14);
+        reverbPre.setBounds(m.getX() + 124, m.getY() + 50, k3, 84);
         reverbMixLabel.setBounds(m.getX() + 6, m.getY() + 138, kw, 14);
         reverbMix.setBounds(m.getX() + 6, m.getY() + 152, kw, 78);
         reverbTypeList.setBounds(m.getX() + 96, m.getY() + 154, m.getWidth() - 100, 76);
-        reverbLowLabel.setBounds(m.getX() + 6, m.getY() + 236, kw, 14);
-        reverbLow.setBounds(m.getX() + 6, m.getY() + 250, kw, m.getHeight() - 254);
-        reverbHighLabel.setBounds(m.getX() + 94, m.getY() + 236, kw, 14);
-        reverbHigh.setBounds(m.getX() + 94, m.getY() + 250, kw, m.getHeight() - 254);
+        reverbLowLabel.setBounds(m.getX() + 4, m.getY() + 236, k3, 14);
+        reverbLow.setBounds(m.getX() + 4, m.getY() + 250, k3, m.getHeight() - 254);
+        reverbHighLabel.setBounds(m.getX() + 64, m.getY() + 236, k3, 14);
+        reverbHigh.setBounds(m.getX() + 64, m.getY() + 250, k3, m.getHeight() - 254);
+        reverbDuckLabel.setBounds(m.getX() + 124, m.getY() + 236, k3, 14);
+        reverbDuck.setBounds(m.getX() + 124, m.getY() + 250, k3, m.getHeight() - 254);
     }
 }

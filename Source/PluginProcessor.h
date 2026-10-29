@@ -9,6 +9,141 @@ namespace orvdsp
 {
     using C = juce::dsp::IIR::Coefficients<float>;
 
+
+    // Reverb tipo FDN (8 líneas de retardo + matriz Hadamard + difusión de entrada + modulación suave).
+    // Cola densa y sin "metal"; RT60, tamaño y oscuridad se ajustan por tipo.
+    struct Fdn
+    {
+        static constexpr int N = 8;
+        static constexpr int AP = 4;
+        double sr = 44100.0;
+        std::vector<float> line[N];
+        int wr[N] {};
+        float lenSm[N] {}, lenTg[N] {}, lp[N] {}, ph[N] {}, phInc[N] {};
+        std::vector<float> ap[2][AP];
+        int apW[2][AP] {}, apLen[2][AP] {};
+        float gain = 0.8f, dampA = 0.3f, modDepth = 0.0f, apG = 0.6f;
+        static constexpr float baseMs[N] = { 29.7f, 37.1f, 41.1f, 43.7f, 53.1f, 59.3f, 67.7f, 73.9f };
+        static constexpr int apBase[AP] = { 142, 107, 379, 277 };
+
+        void prepare (double sampleRate)
+        {
+            sr = sampleRate;
+            const float m = (float) (sr * 0.001);
+            for (int i = 0; i < N; ++i)
+            {
+                line[i].assign ((size_t) (baseMs[i] * 2.4f * m + 64.0f), 0.0f);
+                wr[i] = 0; lp[i] = 0.0f;
+                ph[i] = 0.7f * (float) i;
+                phInc[i] = juce::MathConstants<float>::twoPi * (0.11f + 0.037f * (float) i) / (float) sr;
+                lenSm[i] = lenTg[i] = baseMs[i] * m;
+            }
+            for (int c = 0; c < 2; ++c)
+                for (int k = 0; k < AP; ++k)
+                {
+                    apLen[c][k] = (int) ((float) apBase[k] * (float) (sr / 44100.0) * (c == 0 ? 1.0f : 1.13f)) + 1;
+                    ap[c][k].assign ((size_t) apLen[c][k] + 1, 0.0f);
+                    apW[c][k] = 0;
+                }
+        }
+        void reset()
+        {
+            for (int i = 0; i < N; ++i) { std::fill (line[i].begin(), line[i].end(), 0.0f); lp[i] = 0.0f; }
+            for (auto& a : ap) for (auto& v : a) std::fill (v.begin(), v.end(), 0.0f);
+        }
+        // scale: tamaño (0.5..2.2), rt60 en segundos, dampHz: corte de los agudos en la cola
+        void set (float scale, float rt60, float dampHz, float modMs, float diffusion)
+        {
+            const float m = (float) (sr * 0.001);
+            float meanLen = 0.0f;
+            for (int i = 0; i < N; ++i) { lenTg[i] = baseMs[i] * scale * m; meanLen += lenTg[i]; }
+            meanLen /= (float) N;
+            gain = std::pow (10.0f, -3.0f * meanLen / ((float) sr * juce::jmax (0.05f, rt60)));
+            dampA = 1.0f - std::exp (-juce::MathConstants<float>::twoPi * juce::jmin (dampHz, (float) (0.45 * sr)) / (float) sr);
+            modDepth = modMs * m;
+            apG = diffusion;
+        }
+        float readLine (int i, float d) const
+        {
+            const int sz = (int) line[i].size();
+            float rp = (float) wr[i] - d;
+            while (rp < 0.0f) rp += (float) sz;
+            const int i0 = (int) rp; const float fr = rp - (float) i0;
+            const int i1 = (i0 + 1) % sz;
+            return line[i][(size_t) i0] * (1.0f - fr) + line[i][(size_t) i1] * fr;
+        }
+        float allpass (int c, int k, float x)
+        {
+            auto& b = ap[c][k]; const int sz = (int) b.size();
+            const int rd = (apW[c][k] + sz - apLen[c][k]) % sz;
+            const float d = b[(size_t) rd];
+            const float v = x - apG * d;
+            b[(size_t) apW[c][k]] = v;
+            if (++apW[c][k] >= sz) apW[c][k] = 0;
+            return d + apG * v;
+        }
+        void process (float inL, float inR, float& outL, float& outR)
+        {
+            float dl = inL, dr = inR;
+            for (int k = 0; k < AP; ++k) { dl = allpass (0, k, dl); dr = allpass (1, k, dr); }
+            float y[N];
+            for (int i = 0; i < N; ++i)
+            {
+                lenSm[i] += 0.0004f * (lenTg[i] - lenSm[i]);
+                ph[i] += phInc[i]; if (ph[i] > juce::MathConstants<float>::twoPi) ph[i] -= juce::MathConstants<float>::twoPi;
+                const float d = juce::jmax (4.0f, lenSm[i] + modDepth * std::sin (ph[i]));
+                float v = readLine (i, d);
+                lp[i] += dampA * (v - lp[i]);
+                y[i] = lp[i] * gain;
+            }
+            // Hadamard 8x8 (rápida)
+            for (int h = 1; h < N; h <<= 1)
+                for (int a = 0; a < N; a += h << 1)
+                    for (int b = a; b < a + h; ++b) { const float u = y[b], w = y[b + h]; y[b] = u + w; y[b + h] = u - w; }
+            const float sc = 0.35355339f;
+            float oL = 0.0f, oR = 0.0f;
+            for (int i = 0; i < N; ++i)
+            {
+                const float inj = (i % 2 == 0) ? dl : dr;
+                float w = y[i] * sc + inj * 0.5f;
+                if (! std::isfinite (w)) w = 0.0f;
+                line[i][(size_t) wr[i]] = w;
+                if (++wr[i] >= (int) line[i].size()) wr[i] = 0;
+                if (i % 2 == 0) oL += w; else oR += w;
+            }
+            outL = oL * 0.35f; outR = oR * 0.35f;
+        }
+    };
+
+    // Filtro de campana "matched" (Vicanek): respeta la curva analógica también cerca de los agudos.
+    // La campana normal (bilineal) se angosta y se achata por encima de ~8 kHz; esta no.
+    inline C::Ptr peakMatched (double sr, float freq, float Q, float gainFactor)
+    {
+        const double f0 = juce::jmin ((double) freq, 0.45 * sr);
+        const double G = (double) gainFactor, A = std::sqrt (G);
+        if (std::abs (G - 1.0) < 1.0e-4 || Q <= 0.0f)
+            return C::makePeakFilter (sr, (float) f0, juce::jmax (0.1f, Q), gainFactor);
+        const double w0 = 6.283185307179586 * f0 / sr;
+        const double zeta = 1.0 / (2.0 * A * (double) Q);
+        const double a1 = zeta <= 1.0 ? -2.0 * std::exp (-zeta * w0) * std::cos (std::sqrt (1.0 - zeta * zeta) * w0)
+                                      : -2.0 * std::exp (-zeta * w0) * std::cosh (std::sqrt (zeta * zeta - 1.0) * w0);
+        const double a2 = std::exp (-2.0 * zeta * w0);
+        const double A0 = (1.0 + a1 + a2) * (1.0 + a1 + a2), A1 = (1.0 - a1 + a2) * (1.0 - a1 + a2), A2 = -4.0 * a2;
+        const double s2 = std::sin (w0 * 0.5) * std::sin (w0 * 0.5), p0 = 1.0 - s2, p1 = s2;
+        const double p2 = 4.0 * p0 * p1;
+        const double R1 = (A0 * p0 + A1 * p1 + A2 * p2) * G * G;
+        const double R2 = (-A0 + A1 + 4.0 * (p0 - p1) * A2) * G * G;
+        const double B0 = A0, B2 = (R1 - R2 * p1 - B0) / (4.0 * p1 * p1), B1 = R2 + B0 + 4.0 * (p1 - p0) * B2;
+        if (B0 < 0.0 || B1 < 0.0) return C::makePeakFilter (sr, (float) f0, Q, gainFactor);
+        const double W = 0.5 * (std::sqrt (B0) + std::sqrt (B1));
+        const double disc = W * W + B2;
+        if (disc < 0.0) return C::makePeakFilter (sr, (float) f0, Q, gainFactor);
+        const double b0 = 0.5 * (W + std::sqrt (disc)), b1 = 0.5 * (std::sqrt (B0) - std::sqrt (B1)), b2 = -B2 / (4.0 * b0);
+        if (! std::isfinite (b0) || ! std::isfinite (b1) || ! std::isfinite (b2) || ! std::isfinite (a1) || ! std::isfinite (a2) || b0 == 0.0)
+            return C::makePeakFilter (sr, (float) f0, Q, gainFactor);
+        return new C ((float) b0, (float) b1, (float) b2, 1.0f, (float) a1, (float) a2);
+    }
+
     // tanh con anti-aliasing (ADAA de 1er orden): suena suave, sin latencia y casi sin costo de CPU
     struct AdaaTanh
     {
@@ -125,6 +260,10 @@ private:
     void updatePultec(const orvdsp::PultecSettings&);
     void updateVt(const float (&v)[11]);
 
+    std::vector<float> laBuf[2];   // anticipación del gate (2 ms): el gate "ve" la voz antes de que suene
+    int laLen = 0, laPos = 0;
+    orvdsp::Fdn fdn;
+    float revDuckEnv = 0.0f, revDuckGain = 1.0f;
     juce::dsp::Reverb reverb;
     juce::AudioBuffer<float> reverbBuf;
     std::vector<float> preBuf[2];          // pre-delay de la reverb
@@ -158,6 +297,9 @@ private:
     std::vector<float> sfxBuf[3];          // izquierda, derecha y centro (suma)
     int sfxSize = 0, sfxWrite = 0;
     float sfxPh[4] = { 0.0f, 1.7f, 3.1f, 4.4f };
+    float sfxWn[3] = { 0.0f, 0.0f, 0.0f }, sfxDblLp[2] = { 0.0f, 0.0f };   // deriva lenta al azar (doubler/chorus más naturales)
+    juce::uint32 sfxSeed = 12345u;
+    orvdsp::AdaaTanh adaaDly[2];
     float sfxLp[2] = { 0.0f, 0.0f };
     float tapeLp[2] = { 0.0f, 0.0f };
     float sfxLp2[2] = { 0.0f, 0.0f }, sfxHp[2] = { 0.0f, 0.0f };   // filtros del tono de las voces agregadas
