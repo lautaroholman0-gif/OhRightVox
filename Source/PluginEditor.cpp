@@ -46,7 +46,8 @@ void OhRightVoxAudioProcessorEditor::setupTooltips()
     auto tip = [](juce::SettableTooltipClient& c, const char* txt) { c.setTooltip(T(txt)); };
     auto tipL = [](juce::SettableTooltipClient& c, juce::Label& l, const char* txt)
     {
-        c.setTooltip(T(txt)); l.setTooltip(T(txt)); l.setInterceptsMouseClicks(true, false);
+        juce::ignoreUnused(l);
+        c.setTooltip(T(txt));
     };
 
     // general
@@ -605,7 +606,7 @@ OhRightVoxAudioProcessorEditor::OhRightVoxAudioProcessorEditor(OhRightVoxAudioPr
     setupTooltips();
     {
         const auto tipFile = audioProcessor.presetFolder().getParentDirectory().getChildFile("tooltips_off.txt");
-        tipWin = std::make_unique<orv::OrvTooltipWindow>(this, 650);
+        tipWin = std::make_unique<orv::OrvTooltipWindow>(this, 2000);
         tipWin->alwaysOn = &tipsBtn;
         tipWin->enabled = ! tipFile.existsAsFile();
         addAndMakeVisible(tipsBtn);

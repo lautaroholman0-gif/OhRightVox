@@ -357,24 +357,32 @@ namespace orv
     class OrvTooltipWindow : public juce::TooltipWindow
     {
     public:
-        OrvTooltipWindow (juce::Component* parent, int delayMs) : juce::TooltipWindow (parent, delayMs) { setOpaque (false); }
+        OrvTooltipWindow (juce::Component* parent, int delayMs) : juce::TooltipWindow (parent, 50), holdMs (delayMs) { setOpaque (false); }
         bool enabled = true;
         juce::Component* alwaysOn = nullptr;   // el botón "?" siempre explica qué hace
+        // el cartel sale solo cuando el mouse está justo sobre el control (perilla, botón, fader), no sobre su nombre ni su valor,
+        // y solo después de quedarse quieto el tiempo indicado (aunque ya se haya visto otro cartel antes)
+        int holdMs = 2000;
         juce::String getTipFor (juce::Component& c) override
         {
-            if (juce::ModifierKeys::currentModifiers.isAnyMouseButtonDown()) return {};
-            for (auto* p = &c; p != nullptr; p = p->getParentComponent())
+            juce::String tip;
+            if (! juce::ModifierKeys::currentModifiers.isAnyMouseButtonDown() && (enabled || &c == alwaysOn))
+                if (auto* t = dynamic_cast<juce::TooltipClient*> (&c)) tip = t->getTooltip();
+
+            const auto now = juce::Time::getMillisecondCounter();
+            const auto pos = juce::Desktop::getInstance().getMainMouseSource().getScreenPosition();
+            if (tip.isEmpty() || &c != lastComp || tip != lastTip || pos.getDistanceFrom (lastPos) > 3.0f)
             {
-                if (p != &c && p->getParentComponent() == nullptr) break;   // la ventana principal solo cuenta si el mouse está justo sobre ella
-                if (! enabled && p != alwaysOn) continue;
-                if (auto* t = dynamic_cast<juce::TooltipClient*> (p))
-                {
-                    const auto s = t->getTooltip();
-                    if (s.isNotEmpty()) return s;
-                }
+                lastComp = &c; lastTip = tip; lastPos = pos; stillSince = now;
+                return {};
             }
-            return {};
+            return (now - stillSince >= (juce::uint32) holdMs) ? tip : juce::String();
         }
+    private:
+        juce::Component* lastComp = nullptr;
+        juce::String lastTip;
+        juce::Point<float> lastPos;
+        juce::uint32 stillSince = 0;
     };
 
     //==========================================================================
