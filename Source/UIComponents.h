@@ -46,6 +46,28 @@ namespace orv
     class ORVLookAndFeel : public juce::LookAndFeel_V4
     {
     public:
+        void drawLabel (juce::Graphics& g, juce::Label& l) override
+        {
+            if (dynamic_cast<juce::Slider*> (l.getParentComponent()) != nullptr && l.findColour (juce::Label::textColourId).getBrightness() > 0.5f)   // los valores de paneles claros mantienen su estilo
+            {
+                auto b = l.getLocalBounds().toFloat().reduced (0.5f);
+                g.setColour (juce::Colour (0xff09090c));
+                g.fillRoundedRectangle (b, 4.0f);
+                juce::ColourGradient in (juce::Colour (0xb0000000), 0.0f, b.getY(), juce::Colours::transparentBlack, 0.0f, b.getY() + 7.0f, false);
+                g.setGradientFill (in);
+                g.fillRoundedRectangle (b, 4.0f);
+                g.setColour (juce::Colours::white.withAlpha (0.10f));
+                g.drawLine (b.getX() + 3.0f, b.getBottom(), b.getRight() - 3.0f, b.getBottom(), 1.0f);
+                g.setColour (juce::Colour (0xff000000));
+                g.drawRoundedRectangle (b, 4.0f, 1.0f);
+                g.setColour (l.findColour (juce::Label::textColourId));
+                g.setFont (l.getFont());
+                g.drawText (l.getText(), l.getLocalBounds().reduced (2, 0), juce::Justification::centred, false);
+                return;
+            }
+            juce::LookAndFeel_V4::drawLabel (g, l);
+        }
+
         // cartel de ayuda: ventanita chica, translúcida, con el borde violeta
         static juce::TextLayout tipLayout (const juce::String& text, float maxW)
         {
@@ -193,6 +215,14 @@ namespace orv
                 // escala de puntos tenues + arco blanco fino con brillo (valor actual)
                 const int nDots = 27;
                 const float dotR = r - 3.0f;
+                {   // canal hundido por donde corre el arco del valor
+                    juce::Path groove;
+                    groove.addCentredArc (c.x, c.y, dotR, dotR, 0.0f, startAngle, endAngle, true);
+                    g.setColour (juce::Colour (0x77000000));
+                    g.strokePath (groove, juce::PathStrokeType (6.5f, juce::PathStrokeType::curved, juce::PathStrokeType::rounded));
+                    g.setColour (juce::Colour (0x14ffffff));
+                    g.strokePath (groove, juce::PathStrokeType (1.0f));
+                }
                 for (int i = 0; i < nDots; ++i)
                 {
                     const float t = (float) i / (float) (nDots - 1);
@@ -214,15 +244,28 @@ namespace orv
                 bodyR = r * 0.74f;
             }
 
-            for (int k = 3; k >= 1; --k)   // sombra suave debajo de la perilla
+            for (int k = 4; k >= 1; --k)   // sombra suave debajo de la perilla
             {
-                g.setColour (juce::Colour ((juce::uint8) 0, (juce::uint8) 0, (juce::uint8) 0, 0.16f));
+                g.setColour (juce::Colour ((juce::uint8) 0, (juce::uint8) 0, (juce::uint8) 0, 0.20f));
                 g.fillEllipse (c.x - bodyR - (float) k, c.y - bodyR + 2.0f - (float) k * 0.5f, (bodyR + (float) k) * 2.0f, (bodyR + (float) k) * 2.0f + (float) k);
             }
-            juce::ColourGradient grad (juce::Colour (0xff45454c), c.x - bodyR * 0.6f, c.y - bodyR,
-                                       juce::Colour (0xff131316), c.x + bodyR * 0.6f, c.y + bodyR, false);
+            juce::ColourGradient grad (juce::Colour (0xff5a5a63), c.x - bodyR * 0.5f, c.y - bodyR,
+                                       juce::Colour (0xff0e0e11), c.x + bodyR * 0.5f, c.y + bodyR, false);
             g.setGradientFill (grad);
             g.fillEllipse (c.x - bodyR, c.y - bodyR, bodyR * 2.0f, bodyR * 2.0f);
+            if (! (silver || pultec || teardrop || marks.size() > 1))
+            {
+                // cara interior hundida con luz arriba: se ve mecanizada, no plana
+                const float fr = bodyR * 0.80f;
+                juce::ColourGradient face (juce::Colour (0xff34343b), c.x, c.y - fr, juce::Colour (0xff17171b), c.x, c.y + fr, false);
+                g.setGradientFill (face);
+                g.fillEllipse (c.x - fr, c.y - fr, fr * 2.0f, fr * 2.0f);
+                juce::ColourGradient shine (juce::Colour (0x30ffffff), c.x - fr * 0.35f, c.y - fr * 0.55f, juce::Colours::transparentWhite, c.x - fr * 0.35f, c.y + fr * 0.2f, true);
+                g.setGradientFill (shine);
+                g.fillEllipse (c.x - fr, c.y - fr, fr * 2.0f, fr * 2.0f);
+                g.setColour (juce::Colour (0x66000000));
+                g.drawEllipse (c.x - fr, c.y - fr, fr * 2.0f, fr * 2.0f, 1.0f);
+            }
             g.setColour (juce::Colour (0xff09090b));
             g.drawEllipse (c.x - bodyR, c.y - bodyR, bodyR * 2.0f, bodyR * 2.0f, 1.5f);
             g.setColour (juce::Colour (0x22ffffff));
@@ -233,11 +276,13 @@ namespace orv
             {
                 g.setColour (juce::Colour (0x18ffffff));   // brillo suave arriba a la izquierda
                 g.drawEllipse (c.x - bodyR + 1.0f, c.y - bodyR + 1.0f, bodyR * 2.0f - 2.0f, bodyR * 2.0f - 2.0f, 1.0f);
-                const float dx = c.x + sx * bodyR * 0.66f, dy = c.y - cy * bodyR * 0.66f, dr = juce::jmax (2.6f, bodyR * 0.11f);
-                g.setColour (juce::Colour (0xff09090b));
-                g.fillEllipse (dx - dr, dy - dr, dr * 2.0f, dr * 2.0f);
-                g.setColour (juce::Colour (0x66ffffff));
-                g.drawEllipse (dx - dr, dy - dr, dr * 2.0f, dr * 2.0f, 1.0f);
+                // indicador: rayita blanca con brillo del color del módulo
+                const float x0 = c.x + sx * bodyR * 0.42f, y0 = c.y - cy * bodyR * 0.42f;
+                const float x1 = c.x + sx * bodyR * 0.78f, y1 = c.y - cy * bodyR * 0.78f;
+                g.setColour (accent.withAlpha (0.35f));
+                g.drawLine (x0, y0, x1, y1, 5.0f);
+                g.setColour (juce::Colours::white);
+                g.drawLine (x0, y0, x1, y1, 2.2f);
             }
             else
             {
@@ -324,8 +369,11 @@ namespace orv
             if (b.getButtonText().isNotEmpty())
             {
                 auto r = b.getLocalBounds().toFloat().reduced (1.0f);
-                g.setColour (on ? accent.withAlpha (0.22f) : col::well);
+                g.setGradientFill (juce::ColourGradient (on ? accent.withAlpha (0.30f) : juce::Colour (0xff2b2b32), 0.0f, r.getY(),
+                                                         on ? accent.withAlpha (0.14f) : juce::Colour (0xff141418), 0.0f, r.getBottom(), false));
                 g.fillRoundedRectangle (r, 6.0f);
+                g.setColour (juce::Colours::white.withAlpha (on ? 0.14f : 0.10f));   // luz en el borde de arriba: botón en relieve
+                g.drawLine (r.getX() + 5.0f, r.getY() + 1.2f, r.getRight() - 5.0f, r.getY() + 1.2f, 1.0f);
                 g.setColour (on ? accent : (hover ? col::dim : col::border));
                 g.drawRoundedRectangle (r, 6.0f, 1.3f);
                 g.setColour (on ? accent : col::dim);
@@ -574,8 +622,11 @@ namespace orv
                 }
                 else
                 {
-                    g.setColour (on ? accent.withAlpha (0.20f) : col::well);
+                    g.setGradientFill (juce::ColourGradient (on ? accent.withAlpha (0.30f) : juce::Colour (0xff2b2b32), 0.0f, r.getY(),
+                                                             on ? accent.withAlpha (0.12f) : juce::Colour (0xff141418), 0.0f, r.getBottom(), false));
                     g.fillRoundedRectangle (r, 6.0f);
+                    g.setColour (juce::Colours::white.withAlpha (0.10f));
+                    g.drawLine (r.getX() + 5.0f, r.getY() + 1.2f, r.getRight() - 5.0f, r.getY() + 1.2f, 1.0f);
                     g.setColour (on ? accent : col::border);
                     g.drawRoundedRectangle (r, 6.0f, on ? 1.6f : 1.0f);
                     g.setColour (on ? accent : col::dim);
@@ -678,10 +729,16 @@ namespace orv
         void drawFrame (juce::Graphics& g) const
         {
             auto b = getLocalBounds().toFloat().reduced (0.5f);
-            g.setColour (juce::Colour (0xff0a1218));
+            g.setColour (juce::Colour (0xff070b10));
             g.fillRoundedRectangle (b, 8.0f);
-            g.setColour (col::border);
-            g.drawRoundedRectangle (b, 8.0f, 1.0f);
+            // pantalla hundida: sombra interior arriba, luz sutil abajo
+            juce::ColourGradient in (juce::Colour (0xaa000000), 0.0f, b.getY(), juce::Colours::transparentBlack, 0.0f, b.getY() + 16.0f, false);
+            g.setGradientFill (in);
+            g.fillRoundedRectangle (b, 8.0f);
+            g.setColour (juce::Colour (0xff000000));
+            g.drawRoundedRectangle (b, 8.0f, 1.4f);
+            g.setColour (juce::Colours::white.withAlpha (0.10f));
+            g.drawRoundedRectangle (b.expanded (0.8f), 8.5f, 1.0f);
         }
 
         void line (juce::Graphics& g, float x1, float y1, float x2, float y2, float alpha = 0.12f) const

@@ -32,6 +32,8 @@ private:
     orv::ORVLookAndFeel lnf;   // debe ir primero: se destruye al final
 
     bool eqBig = false;
+    int wireTick = 0;
+    bool barBypassed() const { return bypassAll.getToggleState(); }
     std::unique_ptr<orv::OrvTooltipWindow> tipWin;
     juce::TextButton tipsBtn { "?" };
     void setupTooltips();

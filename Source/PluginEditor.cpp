@@ -27,6 +27,7 @@ namespace
 
 namespace
 {
+    constexpr bool kShowSignalWire = false;   // hilo de señal entre módulos (probado, desactivado por ahora)
     juce::String T(const char* s) { return juce::String::fromUTF8(s); }
 }
 
@@ -939,6 +940,7 @@ void OhRightVoxAudioProcessorEditor::mouseDoubleClick(const juce::MouseEvent& e)
 
 void OhRightVoxAudioProcessorEditor::timerCallback()
 {
+    if (isShowing() && ++wireTick >= 2) { wireTick = 0; repaint(0, 49, getWidth(), 12); }
     if (barAnim && ! barFrames.empty() && isShowing() && ++barTick >= 4)
     {
         barTick = 0;
@@ -984,12 +986,23 @@ void OhRightVoxAudioProcessorEditor::timerCallback()
 
 void OhRightVoxAudioProcessorEditor::paint(juce::Graphics& g)
 {
-    g.setGradientFill(juce::ColourGradient(juce::Colour(0xff1b1b20), 0.0f, 0.0f, col::bg, 0.0f, (float) getHeight(), false));
+    g.setGradientFill(juce::ColourGradient(juce::Colour(0xff17171c), 0.0f, 0.0f, juce::Colour(0xff09090b), 0.0f, (float) getHeight(), false));
     g.fillAll();
+    {   // viñeta: oscurece los bordes para que los paneles "floten" al centro
+        juce::ColourGradient vg(juce::Colours::transparentBlack, (float) getWidth() * 0.5f, (float) getHeight() * 0.5f,
+                                juce::Colour(0x66000000), 0.0f, 0.0f, true);
+        g.setGradientFill(vg);
+        g.fillAll();
+    }
 
     // barra de título
     g.setColour(juce::Colour(0xff0c0c0f));
     g.fillRect(0, 0, getWidth(), 52);
+    {   // sombra de la barra superior sobre los paneles
+        juce::ColourGradient sh(juce::Colour(0x99000000), 0.0f, 52.0f, juce::Colours::transparentBlack, 0.0f, 62.0f, false);
+        g.setGradientFill(sh);
+        g.fillRect(0, 53, getWidth(), 10);
+    }
     if (barAnim && ! barFrames.empty())
     {
         g.setColour(juce::Colour(0xffb897ff));
@@ -1014,17 +1027,85 @@ void OhRightVoxAudioProcessorEditor::paint(juce::Graphics& g)
 
     }
 
+    // hilo de señal: une los módulos en el orden real de la cadena; se ilumina entre módulos prendidos y lleva un pulso que sigue a la voz
+    if (kShowSignalWire)
+    {
+        struct Node { float x; bool on; };
+        const float cx1 = (float) gateRect.getX(), w1 = (float) gateRect.getWidth();
+        const float cx8 = (float) delayRect.getX(), w8 = (float) delayRect.getWidth();
+        const Node nodes[] = {
+            { (float) inputRect.getCentreX(), true },
+            { cx1 + w1 * 0.20f, ! gateBypass.getToggleState() },
+            { cx1 + w1 * 0.50f, true },
+            { cx1 + w1 * 0.80f, deessOn.getToggleState() },
+            { (float) fetRect.getCentreX(), c76On.getToggleState() },
+            { (float) pultRect.getCentreX(), pultOn.getToggleState() },
+            { (float) densRect.getCentreX(), densOn.getToggleState() },
+            { (float) vtRect.getCentreX(), vtOn.getToggleState() },
+            { (float) optoRect.getCentreX(), laOn.getToggleState() },
+            { (float) sfxRect.getCentreX(), sfxOn.getToggleState() },
+            { cx8 + w8 * 0.30f, delayOn.getToggleState() },
+            { cx8 + w8 * 0.70f, reverbOn.getToggleState() },
+            { (float) outputRect.getCentreX(), true } };
+        constexpr int nn = (int) (sizeof(nodes) / sizeof(nodes[0]));
+        const float wy = 55.0f;
+        const juce::Colour lit(0xff9061ff);
+        for (int i = 0; i + 1 < nn; ++i)
+        {
+            const bool seg = nodes[i].on && nodes[i + 1].on && ! barBypassed();
+            g.setColour(seg ? lit.withAlpha(0.28f) : juce::Colour(0x22ffffff));
+            g.drawLine(nodes[i].x, wy, nodes[i + 1].x, wy, seg ? 3.0f : 1.0f);
+            g.setColour(seg ? lit.brighter(0.4f) : juce::Colour(0x33ffffff));
+            g.drawLine(nodes[i].x, wy, nodes[i + 1].x, wy, 1.0f);
+        }
+        for (int i = 0; i < nn; ++i)
+        {
+            const bool on = nodes[i].on && ! barBypassed();
+            if (on) { g.setColour(lit.withAlpha(0.35f)); g.fillEllipse(nodes[i].x - 4.5f, wy - 4.5f, 9.0f, 9.0f); }
+            g.setColour(on ? juce::Colours::white : juce::Colour(0xff4a4a54));
+            g.fillEllipse(nodes[i].x - 2.2f, wy - 2.2f, 4.4f, 4.4f);
+        }
+        // pulso: viaja de INPUT a OUTPUT; cuanto más fuerte la voz, más brilla
+        const float lvl = juce::jlimit(0.0f, 1.0f, (juce::jmax(inShown[0], inShown[1]) + 60.0f) / 40.0f);
+        if (lvl > 0.02f && ! barBypassed())
+        {
+            const float ph = (float) (juce::Time::getMillisecondCounter() % 2600u) / 2600.0f;
+            const float total = nodes[nn - 1].x - nodes[0].x;
+            const float px = nodes[0].x + ph * total;
+            juce::ColourGradient glow(juce::Colours::white.withAlpha(0.9f * lvl), px, wy, juce::Colours::transparentBlack, px - 26.0f, wy, false);
+            g.setGradientFill(glow);
+            g.fillRect(px - 26.0f, wy - 1.2f, 26.0f, 2.4f);
+            g.setColour(juce::Colours::white.withAlpha(lvl));
+            g.fillEllipse(px - 2.6f, wy - 2.6f, 5.2f, 5.2f);
+        }
+    }
+
     auto panel = [&](juce::Rectangle<int> ri, bool silver) {
         const auto r = ri.toFloat();
+        for (int k = 5; k >= 1; --k)   // sombra proyectada: el panel queda levantado del fondo
+        {
+            g.setColour(juce::Colour((juce::uint8) 0, (juce::uint8) 0, (juce::uint8) 0, 0.13f));
+            g.fillRoundedRectangle(r.expanded((float) k * 1.2f, (float) k * 1.2f).translated(0.0f, 2.5f + (float) k * 0.6f), 8.0f + (float) k);
+        }
         if (silver)
-            g.setGradientFill(juce::ColourGradient(juce::Colour(0xffe9ebee), r.getX(), 0.0f, juce::Colour(0xffb4b9bf), r.getRight(), 0.0f, false));
+            g.setGradientFill(juce::ColourGradient(juce::Colour(0xfff1f2f4), r.getX(), r.getY(), juce::Colour(0xffa9aeb5), r.getRight(), r.getBottom(), false));
         else
-            g.setGradientFill(juce::ColourGradient(col::panelTop, 0.0f, r.getY(), col::panelBot, 0.0f, r.getBottom(), false));
+            g.setGradientFill(juce::ColourGradient(juce::Colour(0xff2f2f36), 0.0f, r.getY(), juce::Colour(0xff17171b), 0.0f, r.getBottom(), false));
         g.fillRoundedRectangle(r, 8.0f);
-        g.setColour(silver ? juce::Colour(0xff8c939b) : col::border);
-        g.drawRoundedRectangle(r.reduced(0.5f), 8.0f, 1.0f);
+        // luz en el borde de arriba y sombra en el de abajo (bisel)
+        {
+            juce::ColourGradient hl(juce::Colours::white.withAlpha(silver ? 0.65f : 0.11f), 0.0f, r.getY(), juce::Colours::transparentWhite, 0.0f, r.getY() + 26.0f, false);
+            g.setGradientFill(hl);
+            g.fillRoundedRectangle(r.reduced(1.0f, 1.0f).withHeight(28.0f), 7.0f);
+            juce::ColourGradient dk(juce::Colours::transparentBlack, 0.0f, r.getBottom() - 30.0f, juce::Colours::black.withAlpha(silver ? 0.16f : 0.30f), 0.0f, r.getBottom(), false);
+            g.setGradientFill(dk);
+            g.fillRoundedRectangle(r.reduced(1.0f).withTop(r.getBottom() - 30.0f), 7.0f);
+        }
+        g.setColour(silver ? juce::Colour(0xff6f757d) : juce::Colour(0xff060608));
+        g.drawRoundedRectangle(r.reduced(0.5f), 8.0f, 1.2f);
+        g.setColour(silver ? juce::Colours::white.withAlpha(0.55f) : juce::Colours::white.withAlpha(0.09f));
+        g.drawRoundedRectangle(r.reduced(1.7f), 7.0f, 1.0f);
     };
-
     for (auto* r : { &inputRect, &gateRect, &eqRect, &deessRect, &fetRect, &densRect, &delayRect, &reverbRect, &sfxRect, &outputRect })
         panel(*r, false);
     panel(optoRect, true);
