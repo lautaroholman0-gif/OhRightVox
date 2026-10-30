@@ -574,7 +574,7 @@ OhRightVoxAudioProcessorEditor::OhRightVoxAudioProcessorEditor(OhRightVoxAudioPr
     refreshPresetList();
 
     // tamaño de la ventana (se recuerda entre sesiones)
-    static const float scales[5] = { 1.0f, 0.9f, 0.8f, 0.7f, 0.6f };
+    static const float scales[5] = { 1.0f, 0.9f, 0.82f, 0.7f, 0.6f };
     {
         for (int i = 0; i < 5; ++i)
             scaleBox.addItem("SIZE " + juce::String(juce::roundToInt(scales[i] * 100.0f)) + " %", i + 1);
@@ -583,16 +583,16 @@ OhRightVoxAudioProcessorEditor::OhRightVoxAudioProcessorEditor(OhRightVoxAudioPr
         scaleBox.setColour(juce::ComboBox::outlineColourId, col::border);
         scaleBox.setColour(juce::ComboBox::arrowColourId, col::teal);
         scaleBox.setMouseCursor(juce::MouseCursor::PointingHandCursor);
-        const auto scaleFile = audioProcessor.presetFolder().getParentDirectory().getChildFile("ui_scale.txt");
-        int sel = 1;
+        const auto scaleFile = audioProcessor.presetFolder().getParentDirectory().getChildFile("ui_scale2.txt");   // archivo nuevo: así todos arrancan con el tamaño estándar nuevo
+        int sel = 3;
         {
-            // primera vez: elegir el tamaño más grande que entre en la pantalla
+            // primera vez: tamaño estándar 82 % (entra en pantallas de 1470 px o más); si la pantalla es más chica, el siguiente que entre
             const auto* disp = juce::Desktop::getInstance().getDisplays().getPrimaryDisplay();
             if (disp != nullptr)
-                for (int i = 0; i < 5; ++i)
+                for (int i = 2; i < 5; ++i)
                 {
                     sel = i + 1;
-                    if (1788.0f * scales[i] <= (float) disp->userArea.getWidth() - 40.0f) break;
+                    if (1788.0f * scales[i] <= (float) disp->userArea.getWidth()) break;
                 }
         }
         if (scaleFile.existsAsFile())
