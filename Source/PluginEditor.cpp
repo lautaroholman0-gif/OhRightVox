@@ -941,7 +941,7 @@ void OhRightVoxAudioProcessorEditor::mouseDoubleClick(const juce::MouseEvent& e)
 void OhRightVoxAudioProcessorEditor::timerCallback()
 {
     if (isShowing() && ++wireTick >= 2) { wireTick = 0; repaint(0, 49, getWidth(), 12); }
-    if (barAnim && ! barFrames.empty() && isShowing() && ++barTick >= 4)
+    if (barAnim && ! barFrames.empty() && isShowing() && ++barTick >= 2)
     {
         barTick = 0;
         barFrame = (barFrame + 1) % (int) barFrames.size();
