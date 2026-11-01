@@ -27,7 +27,7 @@ namespace
 
 namespace
 {
-    constexpr bool kShowSignalWire = false;   // hilo de señal entre módulos (probado, desactivado por ahora)
+    constexpr bool kShowSignalWire = true;   // tira de señal: muestra qué módulos están activos
     juce::String T(const char* s) { return juce::String::fromUTF8(s); }
 }
 
@@ -68,7 +68,7 @@ void OhRightVoxAudioProcessorEditor::setupTooltips()
 
     // de-esser
     tip(deessWide, "Apagado: baja solo las eses. Prendido: baja toda la voz cuando hay una ese.");
-    tip(deessSolo, "Escuchás solo la zona de las eses, para encontrar la frecuencia exacta.");
+    tip(deessSolo, "Escuchás solamente las eses que el de-esser está atacando. Así ves si agarra las eses y nada más.");
     tipL(deessAmount, deessAmountLabel, "Qué tan fuerte baja las eses. Subilo de a poco.");
     tipL(deessFreq, deessFreqLabel, "Dónde están tus eses. Casi siempre entre 5 y 8 kHz.");
 
@@ -166,6 +166,7 @@ void OhRightVoxAudioProcessorEditor::setupTooltips()
     tip(reverbOn, "Prende o apaga la reverb.");
     tip(gateBypass, "Apaga el gate.");
     tip(bypassAll, "Apaga todo el plugin. Pasa la voz original sin procesar.");
+    tip(hqBtn, "Modo HQ: los saturadores trabajan al doble de calidad (menos ruido digital agudo). Usa algo más de CPU.");
     tip(presetBox, "Elegí un preset. Podés guardar los tuyos.");
     tip(presetPrev, "Preset anterior.");
     tip(presetNext, "Preset siguiente.");
@@ -183,7 +184,7 @@ OhRightVoxAudioProcessorEditor::OhRightVoxAudioProcessorEditor(OhRightVoxAudioPr
     : AudioProcessorEditor(&p), audioProcessor(p),
       eqGraph(p), gateGraph(p), deessGraph(p), pultGraph(p),
       ratioButtons(p, "c76Ratio", juce::StringArray { "4", "8", "12", "20", "ALL" }, col::teal),
-      modeButtons(p, "laMode", juce::StringArray { "COMPRESS", "LIMIT" }, col::teal, true),
+      modeButtons(p, "laMode", juce::StringArray { "COMP", "LIMIT" }, col::teal, true),
       delayTypeList(p, "delayType", juce::StringArray { "Tape", "Analog", "Digital", "Ping-Pong" }, col::teal),
       reverbTypeList(p, "reverbType", juce::StringArray { "Plate", "Hall", "Room", "Ambience" }, col::magenta),
       densSpeedB(p, "densSpeed", juce::StringArray { "FAST", "MED", "SLOW" }, col::magenta, false, 10.0f)
@@ -194,6 +195,11 @@ OhRightVoxAudioProcessorEditor::OhRightVoxAudioProcessorEditor(OhRightVoxAudioPr
     bypassAll.setColour(juce::ToggleButton::tickColourId, juce::Colour(0xff9061ff));
     bypassAll.setMouseCursor(juce::MouseCursor::PointingHandCursor);
     addAndMakeVisible(bypassAll);
+    hqBtn.setButtonText("HQ");
+    hqBtn.setColour(juce::ToggleButton::tickColourId, juce::Colour(0xff9061ff));
+    hqBtn.setMouseCursor(juce::MouseCursor::PointingHandCursor);
+    addAndMakeVisible(hqBtn);
+    hqAttach = std::make_unique<juce::AudioProcessorValueTreeState::ButtonAttachment>(audioProcessor.parameters, "hq", hqBtn);
     bypassAllAttach = std::make_unique<juce::AudioProcessorValueTreeState::ButtonAttachment>(audioProcessor.parameters, "bypass", bypassAll);
     setupPower(c76On, col::teal);
     setupPower(densOn, col::magenta);
@@ -602,10 +608,22 @@ OhRightVoxAudioProcessorEditor::OhRightVoxAudioProcessorEditor(OhRightVoxAudioPr
             for (int i = 0; i < 5; ++i) if (std::abs(scales[i] - saved) < 0.01f) sel = i + 1;
         }
         scaleBox.setSelectedId(sel, juce::dontSendNotification);
+        curScale = scales[sel - 1];
+        if (scaleFile.existsAsFile())
+        {
+            const float saved = scaleFile.loadFileAsString().trim().getFloatValue();
+            if (saved >= 0.5f && saved <= 1.4f) { curScale = saved; if (sel == 0) scaleBox.setSelectedId(0, juce::dontSendNotification); }
+        }
+        {
+            bool match = false;
+            for (int i = 0; i < 5; ++i) if (std::abs(scales[i] - curScale) < 0.01f) match = true;
+            if (! match) scaleBox.setSelectedId(0, juce::dontSendNotification);
+        }
         scaleBox.onChange = [this, scaleFile] {
             const float sc = scales[juce::jlimit(0, 4, scaleBox.getSelectedId() - 1)];
             scaleFile.getParentDirectory().createDirectory();
             scaleFile.replaceWithText(juce::String(sc));
+            curScale = sc;
             setScaleFactor(sc);
         };
         addAndMakeVisible(scaleBox);
@@ -619,8 +637,28 @@ OhRightVoxAudioProcessorEditor::OhRightVoxAudioProcessorEditor(OhRightVoxAudioPr
     updateLicenseButton();
 
     refreshModuleLook();
+    addAndMakeVisible(grip);
+    grip.setMouseCursor(juce::MouseCursor::BottomRightCornerResizeCursor);
+    grip.onDrag = [this](const juce::MouseEvent& e, int phase) {
+        // tamaño libre: arrastrá la esquina de abajo a la derecha
+        if (phase == 0) { gripStartScale = curScale; gripStartW = 1788.0f * gripStartScale; return; }
+        const float dx = (float) (e.getScreenX() - e.getMouseDownScreenX());
+        const float sc = juce::jlimit(0.5f, 1.4f, gripStartScale * (gripStartW + dx) / gripStartW);
+        if (phase == 1 && std::abs(sc - curScale) >= 0.004f)
+        {
+            curScale = sc;
+            setScaleFactor(sc);
+            scaleBox.setSelectedId(0, juce::dontSendNotification);
+        }
+        if (phase == 2)
+        {
+            const auto f = audioProcessor.presetFolder().getParentDirectory().getChildFile("ui_scale2.txt");
+            f.getParentDirectory().createDirectory();
+            f.replaceWithText(juce::String(curScale));
+        }
+    };
     setSize(1788, 800);
-    setScaleFactor(scales[juce::jlimit(0, 4, scaleBox.getSelectedId() - 1)]);
+    setScaleFactor(curScale);
     loadBarFrames();
 
     // carteles de ayuda (aparecen al dejar el mouse quieto sobre un control)
@@ -973,6 +1011,7 @@ void OhRightVoxAudioProcessorEditor::timerCallback()
     vu1176.setGr(gr76Shown);
     vuLA.setGr(grLAShown);
     gateGraph.liveInDb = juce::jmax(inShown[0], inShown[1]);
+    gateGraph.liveGrDb = audioProcessor.grGate.exchange(0.0f);
     gateGraph.repaint();
     ratioButtons.repaint();
     repaint(densRect);
@@ -1109,6 +1148,28 @@ void OhRightVoxAudioProcessorEditor::paint(juce::Graphics& g)
     for (auto* r : { &inputRect, &gateRect, &eqRect, &deessRect, &fetRect, &densRect, &delayRect, &reverbRect, &sfxRect, &outputRect })
         panel(*r, false);
     panel(optoRect, true);
+    {   // resplandor violeta suave en los módulos que están prendidos
+        const juce::Colour vio(0xff9061ff);
+        auto glow = [&](juce::Rectangle<int> ri, bool on) {
+            if (! on || barBypassed()) return;
+            const auto r = ri.toFloat();
+            for (int k = 4; k >= 1; --k)
+            {
+                g.setColour(vio.withAlpha(0.05f + 0.02f * (float) (5 - k)));
+                g.drawRoundedRectangle(r.expanded((float) k * 1.1f), 8.0f + (float) k, 1.6f);
+            }
+            g.setColour(vio.withAlpha(0.5f));
+            g.drawRoundedRectangle(r.reduced(0.5f), 8.0f, 1.1f);
+        };
+        glow(gateRect, ! gateBypass.getToggleState());
+        glow(deessRect, deessOn.getToggleState());
+        glow(fetRect, c76On.getToggleState());
+        glow(pultRect, pultOn.getToggleState());
+        glow(densRect, densOn.getToggleState());
+        glow(vtRect, vtOn.getToggleState());
+        glow(optoRect, laOn.getToggleState());
+        glow(sfxRect, sfxOn.getToggleState());
+    }
     {   // TUBE-5: panel rojo con letras doradas
         const auto r = vtRect.toFloat();
         g.setGradientFill(juce::ColourGradient(juce::Colour(0xff403b4a), r.getX(), r.getY(), juce::Colour(0xff26232d), r.getRight(), r.getBottom(), false));
@@ -1230,6 +1291,8 @@ void OhRightVoxAudioProcessorEditor::resized()
 
     scaleBox.setBounds(168, 10, 120, 32);
     licenseButton.setBounds(296, 10, 150, 32);
+    hqBtn.setBounds(audioProcessor.licensing.isEnabled() ? 454 : 296, 10, 78, 32);
+    grip.setBounds(getWidth() - 22, getHeight() - 22, 22, 22);
     bypassAll.setBounds(getWidth() - 8 - 478 - 118, 10, 108, 32);
     tipsBtn.setBounds(getWidth() - 8 - 478 - 118 - 36, 10, 28, 32);
 

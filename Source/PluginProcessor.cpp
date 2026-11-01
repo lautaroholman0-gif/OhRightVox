@@ -59,6 +59,7 @@ juce::AudioProcessorValueTreeState::ParameterLayout OhRightVoxAudioProcessor::cr
     layout.add(std::make_unique<APB>("deessOn", "De-esser On", true));
     layout.add(std::make_unique<APF>("deessAmount", "De-esser Amount", juce::NormalisableRange<float>(0.0f, 100.0f, 0.1f), 30.0f));
     layout.add(std::make_unique<APB>("deessWide", "De-esser Wide", false));
+    layout.add(std::make_unique<APB>("hq", "HQ Mode", false));
     layout.add(std::make_unique<APF>("deessFreq", "De-esser Frequency", logRange(2000.0f, 12000.0f), 6500.0f));
 
     // compresor rápido (estilo 1176)
@@ -179,7 +180,9 @@ void OhRightVoxAudioProcessor::prepareToPlay(double sampleRate, int samplesPerBl
         for (auto& a : adaaVt) a.reset();
         for (int c = 0; c < 2; ++c) { vtLoCut[c].reset(); vtLoBoost[c].reset(); vtMid[c].reset(); vtHiBoost[c].reset(); vtHiCut[c].reset(); }
         for (auto& v : vtCache) v = -1.0e9f;
-        adaaRadio.reset();
+        adaaRadio.reset(); adaaRadio2.reset();
+        for (int c = 0; c < 2; ++c) { osColor[c] = {}; osFet[c] = {}; osVt[c] = {}; osTape[c] = {}; osDly[c] = {}; }
+        radioEnv = radioDc = 0.0f; deessLowEnv = sibSm = 0.0f; for (auto& r : dsLow) r[0] = r[1] = 0.0f;
     }
     for (int c = 0; c < 2; ++c)
     {
@@ -358,6 +361,7 @@ void OhRightVoxAudioProcessor::processBlock(juce::AudioBuffer<float>& buffer, ju
 
     // de-esser: solo reduce la banda de las eses, el resto de la voz queda intacto
     const bool deessOn = P("deessOn") > 0.5f;
+    const bool hq = P("hq") > 0.5f;   // modo HQ: los saturadores trabajan al doble de velocidad (menos aliasing)
     const bool deessWide = P("deessWide") > 0.5f;   // WIDE: baja toda la voz cuando hay una ese (si no: solo la banda de las eses)
     const float deessFreq = P("deessFreq");
     if (std::abs(deessFreq - deessCache) > 1.0e-3f)
@@ -370,6 +374,9 @@ void OhRightVoxAudioProcessor::processBlock(juce::AudioBuffer<float>& buffer, ju
     const float deessDet = std::exp(-1.0f / (0.030f * sr));
     const float deessAtk = std::exp(-1.0f / (0.0005f * sr));
     const float deessRel = std::exp(-1.0f / (0.050f * sr));
+    const float dsLowA = std::exp(-6.2831853f * (0.4f * deessFreq) / (float) sr);
+    const float sibAtk = std::exp(-1.0f / (0.0008f * sr)), sibRel = std::exp(-1.0f / (0.020f * sr));
+    const float deessGateLin = juce::Decibels::decibelsToGain(deessThr - 12.0f);   // el SOLO calla cuando no hay nada cerca del umbral
     const bool listening = deessOn && deessListen.load() && (size_t) numSamples <= listenBuf[0].size();
 
     // compresor rápido (estilo 1176 Rev A: ataque muy rápido, soltado en dos etapas, algo de "grit")
@@ -454,8 +461,9 @@ void OhRightVoxAudioProcessor::processBlock(juce::AudioBuffer<float>& buffer, ju
     const float sfxLfoInc[4] = { twoPiF * lfoRate / sr, twoPiF * lfoRate * 0.77f / sr, twoPiF * lfoRate * 1.13f / sr, twoPiF * lfoRate * 0.61f / sr };
     const float sfxLpA = std::exp(-twoPiF * juce::jmin(1500.0f * std::pow(13.0f, sfxT), 0.45f * sr) / sr);
     const float sfxHpA = std::exp(-twoPiF * 120.0f / sr);
-    const float radHpA = std::exp(-twoPiF * 450.0f / sr);
-    const float radLpA = std::exp(-twoPiF * 3200.0f / sr);
+    const float radHpA = std::exp(-twoPiF * 380.0f / sr);
+    const float radEnvRel = std::exp(-1.0f / (0.090f * sr));
+    const float radLpA = std::exp(-twoPiF * 3600.0f / sr);
     const float radLp2A = std::exp(-twoPiF * 4500.0f / sr);
     const float tapeLpA = std::exp(-twoPiF * juce::jmin(11000.0f, 0.45f * sr) / sr);
     const float sfxWetSum = mxDouble + mxChorus + mxWide + mxSlap + mxLofi + mxRadio;
@@ -549,7 +557,10 @@ void OhRightVoxAudioProcessor::processBlock(juce::AudioBuffer<float>& buffer, ju
             x = loMid[c].processSample(x);
             x = pres[c].processSample(x);
             if (eqColorOn)   // color tipo consola: saturación muy suave (ADAA) que da cuerpo y pegada
-                x = 0.75f * x + 0.25f * adaaColor[c].process(x * 1.5f) / 1.5f;
+            {
+                if (hq) { float xd; const float y = osColor[c].process(x, [](float v) { return std::tanh(v * 1.5f) / 1.5f; }, xd); x = 0.75f * xd + 0.25f * y; }
+                else x = 0.75f * x + 0.25f * adaaColor[c].process(x * 1.5f) / 1.5f;
+            }
             s[c] = x;
         }
         spectrumFifo[specW & 4095u] = numCh > 1 ? 0.5f * (s[0] + s[1]) : s[0];
@@ -558,17 +569,26 @@ void OhRightVoxAudioProcessor::processBlock(juce::AudioBuffer<float>& buffer, ju
         if (deessOn)
         {
             float b[2] = { 0.0f, 0.0f };
-            float pk = 0.0f;
+            float pk = 0.0f, lowPk = 0.0f;
             for (int c = 0; c < numCh; ++c)
             {
                 b[c] = deessBand[c].processSample(s[c]);
                 pk = juce::jmax(pk, std::abs(b[c]));
+                // referencia "cuerpo de la voz": lo que hay por debajo de la banda de las eses
+                dsLow[c][0] = (1.0f - dsLowA) * s[c] + dsLowA * dsLow[c][0];
+                dsLow[c][1] = (1.0f - dsLowA) * dsLow[c][0] + dsLowA * dsLow[c][1];
+                lowPk = juce::jmax(lowPk, std::abs(dsLow[c][1]));
             }
-            if (listening)
-                for (int c = 0; c < numCh; ++c) listenBuf[c][(size_t) n] = b[c];
             deessEnv = juce::jmax(pk, deessEnv * deessDet);
+            deessLowEnv = juce::jmax(lowPk, deessLowEnv * deessDet);
+            // ¿es una "S"? Una ese tiene mucha energía en la banda y casi nada abajo; una vocal o un golpe de graves, al revés.
+            const float relDb = juce::Decibels::gainToDecibels(pk, -120.0f) - juce::Decibels::gainToDecibels(deessLowEnv, -120.0f);
+            const float sibT = juce::jlimit(0.0f, 1.0f, (relDb + 10.0f) / 8.0f);
+            sibSm = sibT + (sibT > sibSm ? sibAtk : sibRel) * (sibSm - sibT);
+            if (listening)   // SOLO: únicamente las eses que se están atacando
+                for (int c = 0; c < numCh; ++c) listenBuf[c][(size_t) n] = b[c] * sibSm * (deessEnv > deessGateLin ? 1.0f : 0.0f);
             const float over = juce::Decibels::gainToDecibels(deessEnv, -120.0f) - deessThr;
-            const float target = over > 0.0f ? juce::jmin(15.0f, over * (1.0f - 1.0f / 6.0f)) : 0.0f;
+            const float target = over > 0.0f ? juce::jmin(15.0f, over * (1.0f - 1.0f / 6.0f)) * sibSm : 0.0f;
             const float coeff = target > deessState ? deessAtk : deessRel;
             deessState = target + coeff * (deessState - target);
             const float gain = juce::Decibels::decibelsToGain(-deessState);
@@ -609,7 +629,8 @@ void OhRightVoxAudioProcessor::processBlock(juce::AudioBuffer<float>& buffer, ju
             for (int c = 0; c < numCh; ++c)
             {
                 const float x = s[c] * gain;
-                s[c] = x + gritMix * (0.5f * adaaFet[c].process(2.0f * x) - x);   // saturación suave de armónicos
+                if (hq) { float xd; const float y = osFet[c].process(x, [](float v) { return 0.5f * std::tanh(2.0f * v); }, xd); s[c] = xd + gritMix * (y - xd); }
+                else s[c] = x + gritMix * (0.5f * adaaFet[c].process(2.0f * x) - x);   // saturación suave de armónicos
             }
             maxGr1176 = juce::jmax(maxGr1176, state1176);
         }
@@ -664,7 +685,8 @@ void OhRightVoxAudioProcessor::processBlock(juce::AudioBuffer<float>& buffer, ju
             {
                 // válvula: más INPUT LEVEL = más calor (saturación suave con armónicos pares, ADAA)
                 float x = s[c] * vtGainIn;
-                x = (adaaVt[c].process(x * 1.2f + 0.12f) - 0.11943f) / 1.2f;
+                if (hq) { float xd; x = osVt[c].process(x, [](float v) { return (std::tanh(v * 1.2f + 0.12f) - 0.11943f) / 1.2f; }, xd); }
+                else x = (adaaVt[c].process(x * 1.2f + 0.12f) - 0.11943f) / 1.2f;
                 x = vtLoCut[c].processSample(x);
                 x = vtLoBoost[c].processSample(x);
                 x = vtMid[c].processSample(x);
@@ -771,18 +793,26 @@ void OhRightVoxAudioProcessor::processBlock(juce::AudioBuffer<float>& buffer, ju
                 if (++lofiCount >= lofiStep) { lofiCount = 0; lofiHold = std::round(midS * 96.0f) / 96.0f; }
                 addPan(lofiHold, 0.0f, mxLofi * 0.6f);
             }
-            if (mxRadio > 0.0f)       // radio / teléfono: banda angosta (450 Hz - 3 kHz) y distorsión
+            if (mxRadio > 0.0f)       // radio saturada (estilo Travis): banda angosta, muy comprimida y rota por dos etapas de distorsión
             {
                 float r = midS;
                 radioHp[0] = (1.0f - radHpA) * r + radHpA * radioHp[0];
                 r -= radioHp[0];
                 radioHp[1] = (1.0f - radHpA) * r + radHpA * radioHp[1];
                 r -= radioHp[1];
-                radioLp[0] = (1.0f - radLpA) * r + radLpA * radioLp[0];
+                // compresión brutal: la voz llega siempre fuerte y pegada a la distorsión
+                radioEnv = juce::jmax(std::abs(r), radioEnv * radEnvRel);
+                r *= juce::jmin(24.0f, 0.22f / (radioEnv + 0.004f));
+                // etapa 1: saturación asimétrica (arma armónicos pares, suena "sucio")
+                float d1 = adaaRadio.process(r * 5.0f + 0.35f);
+                radioDc += 0.0005f * (d1 - radioDc);
+                d1 -= radioDc;
+                radioLp[0] = (1.0f - radLpA) * d1 + radLpA * radioLp[0];
                 radioLp[1] = (1.0f - radLpA) * radioLp[0] + radLpA * radioLp[1];
-                r = adaaRadio.process(radioLp[1] * 6.0f) * 0.55f;      // distorsión: la voz queda "sucia" y presente
-                radioLp[2] = (1.0f - radLp2A) * r + radLp2A * radioLp[2];
-                addPan(radioLp[2], 0.0f, mxRadio);
+                // etapa 2: segundo golpe de distorsión, casi recorte
+                float d2 = adaaRadio2.process(radioLp[1] * 4.0f) * 0.5f;
+                radioLp[2] = (1.0f - radLp2A) * d2 + radLp2A * radioLp[2];
+                addPan(radioLp[2], 0.0f, mxRadio * 1.15f);
             }
 
             // las voces agregadas pierden graves (para que no ensucien) y se oscurecen con TONE
@@ -800,7 +830,9 @@ void OhRightVoxAudioProcessor::processBlock(juce::AudioBuffer<float>& buffer, ju
                 if (mxTape > 0.0f)   // cinta: saturación en paralelo, cuanto más MIX más calentita
                 {
                     const float k = 1.0f + 5.0f * mxTape;
-                    const float sat = adaaTape[c].process(y * k) / k;
+                    float sat;
+                    if (hq) { float yd; sat = osTape[c].process(y, [k](float v) { return std::tanh(v * k) / k; }, yd); y = yd; }
+                    else sat = adaaTape[c].process(y * k) / k;
                     tapeLp[c] = (1.0f - tapeLpA) * sat + tapeLpA * tapeLp[c];
                     y = y * (1.0f - mxTape) + tapeLp[c] * mxTape;
                 }
@@ -872,7 +904,11 @@ void OhRightVoxAudioProcessor::processBlock(juce::AudioBuffer<float>& buffer, ju
                     f = fbLp[c];
                 }
                 if (dType == 1) f = std::tanh(f * 1.4f) / 1.4f;
-                else if (dType == 0) f = adaaDly[c].process(f * 1.6f) / 1.6f;   // cinta: cada repetición se satura un poco más
+                else if (dType == 0)
+                {
+                    if (hq) { float fd; f = osDly[c].process(f, [](float v) { return std::tanh(v * 1.6f) / 1.6f; }, fd); }
+                    else f = adaaDly[c].process(f * 1.6f) / 1.6f;
+                }   // cinta: cada repetición se satura un poco más
                 fb[c] = f * dFbSm;
             }
             // lo que entra al delay se limita suavemente y se protege de valores inválidos:
@@ -1061,6 +1097,7 @@ void OhRightVoxAudioProcessor::processBlock(juce::AudioBuffer<float>& buffer, ju
     for (int k = 0; k < 3; ++k) densAct[k].store(densOn ? dGainDb[k] : 0.0f);
     grLA2A.store(juce::jmax(grLA2A.load(), maxGrLA));
     grDeess.store(juce::jmax(grDeess.load(), maxGrDeess));
+    grGate.store(juce::jmax(grGate.load(), P("gateBypass") > 0.5f ? 0.0f : juce::jlimit(0.0f, 60.0f, -juce::Decibels::gainToDecibels(gateGain, -60.0f))));
 }
 
 const std::vector<OhRightVoxAudioProcessor::FactoryPreset>& OhRightVoxAudioProcessor::factoryPresets()

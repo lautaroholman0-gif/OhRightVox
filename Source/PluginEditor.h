@@ -38,33 +38,47 @@ private:
     juce::TextButton tipsBtn { "?" };
     void setupTooltips();
     juce::TextButton eqExpand { "[ + ]" };
-    juce::ToggleButton bypassAll, deessWide;
+    juce::ToggleButton bypassAll, deessWide, hqBtn;
+    std::unique_ptr<juce::AudioProcessorValueTreeState::ButtonAttachment> hqAttach;
+    struct ResizeGrip : juce::Component
+    {
+        std::function<void(const juce::MouseEvent&, int)> onDrag;
+        void paint(juce::Graphics& g) override
+        {
+            g.setColour(juce::Colour(0xff9061ff).withAlpha(isMouseOverOrDragging() ? 0.95f : 0.55f));
+            for (int i = 0; i < 3; ++i) { const float o = 4.0f + 5.0f * (float) i; g.drawLine((float) getWidth() - o, (float) getHeight() - 2.0f, (float) getWidth() - 2.0f, (float) getHeight() - o, 1.6f); }
+        }
+        void mouseDown(const juce::MouseEvent& e) override { onDrag(e, 0); }
+        void mouseDrag(const juce::MouseEvent& e) override { onDrag(e, 1); }
+        void mouseUp(const juce::MouseEvent& e) override { onDrag(e, 2); }
+    } grip;
+    float gripStartScale = 1.0f, gripStartW = 1.0f, curScale = 0.82f;
     std::unique_ptr<juce::AudioProcessorValueTreeState::ButtonAttachment> deessWideAttach;
     std::unique_ptr<juce::AudioProcessorValueTreeState::ButtonAttachment> bypassAllAttach;
     juce::ToggleButton sfxOn, deessSolo, gateBypass, vtOn, densOn, eqColor, c76On, laOn, deessOn, pultOn, delayOn, reverbOn, delaySync;
-    juce::Slider inGain, output;
-    juce::Slider gateThr, gateRel, gateAtk;
-    juce::Slider eqFreq, eqGain, eqQ;
-    juce::Slider c76In, c76Out, c76Atk, c76Rel;
-    juce::Slider laGain, laPeak;
-    juce::Slider delayTime, delayFeedback, delayMix;
-    juce::Slider reverbSize, reverbDecay, reverbMix, delayDiv;
-    juce::Slider sfxP2, sfxP3, sfxTone;
-    juce::Slider sfxMix[7];
-    juce::Slider delayLow, delayHigh, reverbLow, reverbHigh, delayDuck, reverbPre, reverbDuck;
+    orv::OrvSlider inGain, output;
+    orv::OrvSlider gateThr, gateRel, gateAtk;
+    orv::OrvSlider eqFreq, eqGain, eqQ;
+    orv::OrvSlider c76In, c76Out, c76Atk, c76Rel;
+    orv::OrvSlider laGain, laPeak;
+    orv::OrvSlider delayTime, delayFeedback, delayMix;
+    orv::OrvSlider reverbSize, reverbDecay, reverbMix, delayDiv;
+    orv::OrvSlider sfxP2, sfxP3, sfxTone;
+    orv::OrvSlider sfxMix[7];
+    orv::OrvSlider delayLow, delayHigh, reverbLow, reverbHigh, delayDuck, reverbPre, reverbDuck;
     juce::Label reverbPreLabel, reverbDuckLabel;
     juce::TextButton delayTap { "TAP" };
     double lastTapMs = 0.0;
     std::unique_ptr<juce::AudioProcessorValueTreeState::SliderAttachment> reverbPreAttach, reverbDuckAttach;
-    juce::Slider densAmt;
+    orv::OrvSlider densAmt;
     orv::ChoiceButtons densSpeedB;
-    juce::Slider vtLoCut, vtLoBoost, vtMid, vtHiBoost, vtHfQ, vtHiCut, vtIn;
-    juce::Slider vtLoCutF, vtLoBoostF, vtMidF, vtHiBoostF, vtHiCutF;   // perillas de pasos (frecuencia)
+    orv::OrvSlider vtLoCut, vtLoBoost, vtMid, vtHiBoost, vtHfQ, vtHiCut, vtIn;
+    orv::OrvSlider vtLoCutF, vtLoBoostF, vtMidF, vtHiBoostF, vtHiCutF;   // perillas de pasos (frecuencia)
     juce::Label vtLoCutLabel, vtLoBoostLabel, vtMidLabel, vtHiBoostLabel, vtHfQLabel, vtHiCutLabel, vtInLabel;
     juce::Label delayDuckLabel, densAmtLabel;
     juce::ToggleButton sfxBtn[7], sfxDry;
-    juce::Slider deessAmount, deessFreq;
-    juce::Slider pultLowBoost, pultLowAtten, pultHiBoost, pultHiBw, pultHiAtten;
+    orv::OrvSlider deessAmount, deessFreq;
+    orv::OrvSlider pultLowBoost, pultLowAtten, pultHiBoost, pultHiBw, pultHiAtten;
 
     juce::Label inGainLabel, outputLabel, gateThrLabel, gateRelLabel, gateAtkLabel,
                 eqFreqLabel, eqGainLabel, eqQLabel, c76InLabel, c76OutLabel, c76AtkLabel, c76RelLabel,
@@ -80,7 +94,7 @@ private:
     orv::VuMeter vu1176 { "GAIN REDUCTION" }, vuLA { "VU" };
     orv::ChoiceButtons ratioButtons, modeButtons;
     orv::RadioList delayTypeList, reverbTypeList;
-    juce::Slider pultLowFreqS, pultHiFreqS, pultAttFreqS;   // selectores de frecuencia (perillas de pasos)
+    orv::OrvSlider pultLowFreqS, pultHiFreqS, pultAttFreqS;   // selectores de frecuencia (perillas de pasos)
     juce::Label pultSecLabel[3];
     int pultSecY[3] = { 0, 0, 0 };
     juce::ComboBox presetBox, scaleBox;

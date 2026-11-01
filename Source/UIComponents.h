@@ -509,6 +509,26 @@ namespace orv
 
     //==========================================================================
     // VU de aguja con bisel negro y cara crema (reducción de ganancia; reposa a la derecha)
+    // Slider con ajuste fino: mantené SHIFT antes de arrastrar y se mueve 6 veces más despacio
+    class OrvSlider : public juce::Slider
+    {
+    public:
+        using juce::Slider::Slider;
+        void mouseDown (const juce::MouseEvent& e) override
+        {
+            fine = e.mods.isShiftDown();
+            if (fine) { savedSens = getMouseDragSensitivity(); setMouseDragSensitivity (savedSens * 6); }
+            juce::Slider::mouseDown (e);
+        }
+        void mouseUp (const juce::MouseEvent& e) override
+        {
+            juce::Slider::mouseUp (e);
+            if (fine) { setMouseDragSensitivity (savedSens); fine = false; }
+        }
+    private:
+        bool fine = false; int savedSens = 250;
+    };
+
     class VuMeter : public juce::Component, public juce::SettableTooltipClient
     {
     public:
@@ -757,7 +777,7 @@ namespace orv
     {
     public:
         explicit GateGraph (OhRightVoxAudioProcessor& p) : GraphBase (p, col::teal) {}
-        float liveInDb = -100.0f;
+        float liveInDb = -100.0f, liveGrDb = 0.0f;
 
         void paint (juce::Graphics& g) override
         {
@@ -790,6 +810,12 @@ namespace orv
                 const float li = juce::jmin (liveInDb, 0.0f);
                 g.setColour (juce::Colours::white);
                 g.fillEllipse (xDb (li) - 4.0f, yDb (li >= thr ? li : -60.0f) - 4.0f, 8.0f, 8.0f);
+            }
+            if (on && liveGrDb > 0.5f)
+            {
+                g.setColour (col::dim);
+                g.setFont (font (10.0f, true));
+                g.drawText ("GR -" + juce::String (liveGrDb, 0) + " dB", getLocalBounds().withTrimmedRight (6).removeFromTop (18), juce::Justification::centredRight);
             }
             g.setColour (col::dim);
             g.setFont (font (9.0f));
@@ -1038,6 +1064,7 @@ namespace orv
             strokeGlow (g, curve, col::teal, 2.5f);
 
             // puntos
+            std::vector<juce::Rectangle<float>> placedLabels;
             for (int i = 0; i < 7; ++i)
             {
                 const auto n = node (i);
@@ -1071,8 +1098,19 @@ namespace orv
                 }
                 g.setColour (nodeOn ? n.colour : col::off);
                 g.setFont (font (10.0f, true));
-                g.drawText (soloed ? juce::String (n.name) + " SOLO" : juce::String (n.name), juce::Rectangle<float> (90.0f, 12.0f).withCentre ({ p.x, juce::jmax (p.y - 21.0f, 12.0f) }),
-                            juce::Justification::centred);
+                {   // si dos carteles se pisan, el segundo sube un renglón
+                    auto lr = juce::Rectangle<float> (90.0f, 12.0f).withCentre ({ p.x, juce::jmax (p.y - 21.0f, 12.0f) });
+                    for (int tries = 0; tries < 4; ++tries)
+                    {
+                        bool hit = false;
+                        for (auto& o : placedLabels)
+                            if (o.reduced (18.0f, 0.0f).intersects (lr.reduced (18.0f, 0.0f))) { hit = true; break; }
+                        if (! hit) break;
+                        lr = lr.translated (0.0f, -11.0f);
+                    }
+                    placedLabels.push_back (lr);
+                    g.drawText (soloed ? juce::String (n.name) + " SOLO" : juce::String (n.name), lr, juce::Justification::centred);
+                }
             }
 
             // lectura del punto activo

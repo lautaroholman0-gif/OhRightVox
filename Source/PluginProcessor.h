@@ -148,6 +148,47 @@ namespace orvdsp
     }
 
     // tanh con anti-aliasing (ADAA de 1er orden): suena suave, sin latencia y casi sin costo de CPU
+
+    // Sobremuestreo x2 local para saturadores (modo HQ): evalúa la curva al doble de velocidad y filtra.
+    // Devuelve también la entrada alineada (para mezclas paralelas) — retardo fijo: Os2::delay muestras.
+    struct Os2
+    {
+        static constexpr int delay = 5;
+        float xh[4] {}; float st[13] {}; int sp = 0; float dl[8] {}; int dp = 0;
+        static const float* taps()
+        {
+            static float h[13]; static bool init = false;
+            if (! init)
+            {
+                float sum = 0.0f;
+                for (int k = -6; k <= 6; ++k)
+                {
+                    const float x = (float) k * 0.5f;
+                    const float sinc = k == 0 ? 1.0f : std::sin (3.14159265f * x) / (3.14159265f * x);
+                    const float w = 0.5f + 0.5f * std::cos (3.14159265f * (float) k / 7.0f);
+                    h[k + 6] = 0.5f * sinc * w; sum += h[k + 6];
+                }
+                for (auto& v : h) v /= sum;
+                init = true;
+            }
+            return h;
+        }
+        void push (float v) { st[sp] = v; sp = (sp + 1) % 13; }
+        template <typename F> float process (float x, F&& nl, float& aligned)
+        {
+            xh[0] = xh[1]; xh[1] = xh[2]; xh[2] = xh[3]; xh[3] = x;
+            dl[dp] = x; aligned = dl[(dp + 8 - delay) % 8]; dp = (dp + 1) % 8;
+            const float g = nl (xh[1]);
+            const float m = nl ((-xh[0] + 9.0f * xh[1] + 9.0f * xh[2] - xh[3]) * 0.0625f);
+            push (g);
+            const float* h = taps();
+            float y = 0.0f;
+            for (int k = 0; k < 13; ++k) y += h[12 - k] * st[(sp + k) % 13];
+            push (m);
+            return y;
+        }
+    };
+
     struct AdaaTanh
     {
         float xp = 0.0f, Fp = 0.0f;
@@ -255,7 +296,7 @@ public:
 
     // Niveles para los medidores (el editor los lee y los pone a cero)
     std::atomic<float> inPeak[2] { { 0.0f }, { 0.0f } }, outPeak[2] { { 0.0f }, { 0.0f } };
-    std::atomic<float> gr1176 { 0.0f }, grLA2A { 0.0f }, grDeess { 0.0f };
+    std::atomic<float> gr1176 { 0.0f }, grLA2A { 0.0f }, grDeess { 0.0f }, grGate { 0.0f };
 
 private:
     using Filter = juce::dsp::IIR::Filter<float>;
@@ -281,6 +322,10 @@ private:
     Filter hpf[2], low[2], mid[2], hiMid[2], high[2], loMid[2], pres[2];
     float eqCache[19] = {};
     float state1176 = 0.0f, stF1176 = 0.0f, stS1176 = 0.0f, stateLA = 0.0f;   // reducción de ganancia actual (dB)
+    orvdsp::Os2 osColor[2], osFet[2], osVt[2], osTape[2], osDly[2];
+    orvdsp::AdaaTanh adaaRadio2;
+    float radioEnv = 0.0f, radioDc = 0.0f;
+    float dsLow[2][2] = {}, deessLowEnv = 0.0f, sibSm = 0.0f;
     orvdsp::AdaaTanh adaaFet[2], adaaRadio, adaaTape[2], adaaColor[2], adaaVt[2];
 
     // TUBE-5 EQ (estilo VT-5: low cut, low boost, mid cut, high boost con Q, high cut)
