@@ -68,7 +68,9 @@ namespace orvdsp
             const int sz = (int) line[i].size();
             float rp = (float) wr[i] - d;
             while (rp < 0.0f) rp += (float) sz;
-            const int i0 = (int) rp; const float fr = rp - (float) i0;
+            while (rp >= (float) sz) rp -= (float) sz;
+            int i0 = (int) rp; if (i0 < 0) i0 = 0; if (i0 >= sz) i0 = sz - 1;
+            const float fr = juce::jlimit (0.0f, 1.0f, rp - (float) i0);
             const int i1 = (i0 + 1) % sz;
             return line[i][(size_t) i0] * (1.0f - fr) + line[i][(size_t) i1] * fr;
         }
@@ -107,6 +109,7 @@ namespace orvdsp
                 const float inj = (i % 2 == 0) ? dl : dr;
                 float w = y[i] * sc + inj * 0.5f;
                 if (! std::isfinite (w)) w = 0.0f;
+                w = juce::jlimit (-4.0f, 4.0f, w);   // protección: la cola nunca puede crecer sin control
                 line[i][(size_t) wr[i]] = w;
                 if (++wr[i] >= (int) line[i].size()) wr[i] = 0;
                 if (i % 2 == 0) oL += w; else oR += w;
@@ -272,6 +275,7 @@ private:
     int revTypeCache = -1;
     bool revLoOn = false, revHiOn = false;
     bool reverbWasOn = true;
+    float revRamp = 0.0f;   // entrada suave al prender el reverb
     double currentSampleRate = 44100.0;
 
     Filter hpf[2], low[2], mid[2], hiMid[2], high[2], loMid[2], pres[2];

@@ -713,8 +713,9 @@ void OhRightVoxAudioProcessor::processBlock(juce::AudioBuffer<float>& buffer, ju
             {
                 float rp = (float) sfxWrite - juce::jlimit(1.0f, (float) (sfxSize - 3), delaySmp);
                 if (rp < 0.0f) rp += (float) sfxSize;
-                const int i0 = (int) rp, i1 = (i0 + 1) % sfxSize;
-                const float fr = rp - (float) i0;
+                int i0 = (int) rp; if (i0 >= sfxSize) i0 -= sfxSize; if (i0 < 0) i0 = 0;
+                const int i1 = (i0 + 1) % sfxSize;
+                const float fr = juce::jlimit(0.0f, 1.0f, rp - (float) i0);
                 return sfxBuf[ch][(size_t) i0] * (1.0f - fr) + sfxBuf[ch][(size_t) i1] * fr;
             };
             float wet[2] = { 0.0f, 0.0f };
@@ -823,7 +824,8 @@ void OhRightVoxAudioProcessor::processBlock(juce::AudioBuffer<float>& buffer, ju
         if (! delayActive)
         {
             for (int c = 0; c < numCh; ++c) { delayBuf[c][(size_t) delayWrite] = 0.0f; fbLp[c] = 0.0f; }
-            dWetSm = 0.0f; dNormSm = 1.0f; dFbSm = 0.0f;
+            dWetSm = 0.0f; dNormSm = 1.0f; dFbSm = 0.0f; dTimeSm = -1.0f; duckEnv = 0.0f; duckGain = 1.0f;
+            adaaDly[0].reset(); adaaDly[1].reset();
             for (auto& e : dEq) for (auto& v : e) v = 0.0f;
             if (++delayWrite >= delaySize) delayWrite = 0;
         }
@@ -840,9 +842,11 @@ void OhRightVoxAudioProcessor::processBlock(juce::AudioBuffer<float>& buffer, ju
             const float ds = juce::jlimit(1.0f, (float) (delaySize - 3), dTimeSm + wow);
             float rp = (float) delayWrite - ds;
             if (rp < 0.0f) rp += (float) delaySize;
-            const int i0 = (int) rp;
+            int i0 = (int) rp;
+            if (i0 >= delaySize) i0 -= delaySize;   // el redondeo de float podía dar justo el tamaño: lectura fuera de rango
+            if (i0 < 0) i0 = 0;
             const int i1 = (i0 + 1) % delaySize;
-            const float fr = rp - (float) i0;
+            const float fr = juce::jlimit(0.0f, 1.0f, rp - (float) i0);
 
             float d[2] = { 0.0f, 0.0f }, fb[2] = { 0.0f, 0.0f };
             for (int c = 0; c < numCh; ++c)
@@ -910,7 +914,9 @@ void OhRightVoxAudioProcessor::processBlock(juce::AudioBuffer<float>& buffer, ju
         {
             fdn.reset();
             for (auto& v : preBuf) std::fill(v.begin(), v.end(), 0.0f);
+            for (int c = 0; c < 2; ++c) { wetHp[c].reset(); wetLp[c].reset(); revLo[c].reset(); revHi[c].reset(); }
         }
+        revRamp = 0.0f; revDuckEnv = 0.0f; revDuckGain = 1.0f;
         reverbWasOn = false;
     }
     else
@@ -964,6 +970,7 @@ void OhRightVoxAudioProcessor::processBlock(juce::AudioBuffer<float>& buffer, ju
                 const float pl = preBuf[0][(size_t) rd], pr = preBuf[1][(size_t) rd];
                 if (++preWrite >= preSize) preWrite = 0;
 
+                revRamp = juce::jmin(1.0f, revRamp + 1.0f / (0.04f * (float) sr));   // entra en 40 ms
                 float wl, wr;
                 fdn.process(pl, pr, wl, wr);
                 // ancho (Room más cerrada)
@@ -982,11 +989,12 @@ void OhRightVoxAudioProcessor::processBlock(juce::AudioBuffer<float>& buffer, ju
                 for (int c = 0; c < numCh; ++c)
                 {
                     float wv = c == 0 ? wl : wr;
+                    if (! std::isfinite(wv)) { wv = 0.0f; fdn.reset(); }
                     wv = wetLp[c].processSample(wetHp[c].processSample(wv));
                     if (revLoOn) wv = revLo[c].processSample(wv);
                     if (revHiOn) wv = revHi[c].processSample(wv);
                     auto* d = buffer.getWritePointer(c);
-                    d[n] = d[n] * dryG + wv * wetG * revDuckGain;
+                    d[n] = d[n] * dryG + wv * wetG * revDuckGain * revRamp;
                 }
             }
         }
