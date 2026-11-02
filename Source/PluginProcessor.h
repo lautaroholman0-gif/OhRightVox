@@ -323,10 +323,10 @@ private:
     float eqCache[19] = {};
     float state1176 = 0.0f, stF1176 = 0.0f, stS1176 = 0.0f, stateLA = 0.0f;   // reducción de ganancia actual (dB)
     orvdsp::Os2 osColor[2], osFet[2], osVt[2], osTape[2], osDly[2];
-    orvdsp::AdaaTanh adaaRadio2;
-    float radioEnv = 0.0f, radioDc = 0.0f;
+    orvdsp::AdaaTanh adaaRadio[2], adaaRadio2[2];
+    float radioEnv[2] = {}, radioDc[2] = {};
     float dsLow[2][2] = {}, deessLowEnv = 0.0f, sibSm = 0.0f;
-    orvdsp::AdaaTanh adaaFet[2], adaaRadio, adaaTape[2], adaaColor[2], adaaVt[2];
+    orvdsp::AdaaTanh adaaFet[2], adaaTape[2], adaaColor[2], adaaVt[2];
 
     // TUBE-5 EQ (estilo VT-5: low cut, low boost, mid cut, high boost con Q, high cut)
     Filter vtLoCut[2], vtLoBoost[2], vtMid[2], vtHiBoost[2], vtHiCut[2];
@@ -343,17 +343,17 @@ private:
     float duckEnv = 0.0f, duckGain = 1.0f;
 
     // SFX (doubler / chorus / widener / tape sat)
-    std::vector<float> sfxBuf[3];          // izquierda, derecha y centro (suma)
+    std::vector<float> sfxBuf[12];          // izquierda, derecha y centro (suma)
     int sfxSize = 0, sfxWrite = 0;
     float sfxPh[4] = { 0.0f, 1.7f, 3.1f, 4.4f };
     float sfxWn[3] = { 0.0f, 0.0f, 0.0f }, sfxDblLp[2] = { 0.0f, 0.0f };   // deriva lenta al azar (doubler/chorus más naturales)
     juce::uint32 sfxSeed = 12345u;
     orvdsp::AdaaTanh adaaDly[2];
-    float sfxLp[2] = { 0.0f, 0.0f };
+    float sfxLp[4][2] = {};
     float tapeLp[2] = { 0.0f, 0.0f };
-    float sfxLp2[2] = { 0.0f, 0.0f }, sfxHp[2] = { 0.0f, 0.0f };   // filtros del tono de las voces agregadas
-    float radioHp[2] = { 0.0f, 0.0f }, radioLp[3] = { 0.0f, 0.0f, 0.0f };   // filtros del efecto radio
-    float lofiHold = 0.0f;  int lofiCount = 0;
+    float sfxLp2[4][2] = {}, sfxHp[4][2] = {};   // filtros del tono de las voces agregadas
+    float radioHp[2][2] = {}, radioLp[2][3] = {};   // filtros del efecto radio
+    float lofiHold[2] = { 0.0f, 0.0f };  int lofiCount = 0;
 
     // de-esser
     int64_t demoSamples = 0;

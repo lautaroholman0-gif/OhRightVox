@@ -64,6 +64,8 @@ void OhRightVoxAudioProcessorEditor::setupTooltips()
     // eq
     tip(eqGraph, "Doble clic en un lugar vacío: agranda el EQ. Otro doble clic: vuelve.");
     tip(eqColor, "Agrega saturación suave tipo consola. Da cuerpo y pegada.");
+    tipL(eqFreq, eqFreqLabel, "En qué frecuencia trabaja el punto seleccionado. También podés arrastrar el punto en el gráfico.");
+    tipL(eqGain, eqGainLabel, "Cuánto sube o baja ese punto. Hacia la derecha refuerza, hacia la izquierda recorta.");
     tipL(eqQ, eqQLabel, "Ancho de la campana. Más alto = más angosto y preciso.");
 
     // de-esser
@@ -74,6 +76,7 @@ void OhRightVoxAudioProcessorEditor::setupTooltips()
 
     // FET-76
     tip(vu1176, "Muestra cuánto está comprimiendo la voz.");
+    tip(vuLA, "Muestra cuánto está comprimiendo el OPTO-2A.");
     tipL(c76In, c76InLabel, "Cuánta señal entra al compresor. Más input = más compresión.");
     tipL(c76Out, c76OutLabel, "Volumen de salida del compresor, para compensar lo que comprimió.");
     tipL(c76Atk, c76AtkLabel, "Qué tan rápido empieza a comprimir. Más lento deja pasar el golpe de la voz.");
@@ -85,6 +88,13 @@ void OhRightVoxAudioProcessorEditor::setupTooltips()
 
     // Pultec
     tipL(pultHiBw, pultHiBwLabel, "Ancho del refuerzo de agudos. Más bajo = más ancho y suave.");
+    tipL(pultLowBoost, pultLowBoostLabel, "Refuerza los graves en la frecuencia elegida. Da cuerpo y peso a la voz.");
+    tipL(pultLowAtten, pultLowAttenLabel, "Recorta los graves en la misma frecuencia. Junto con BOOST da el clásico graves gordos pero limpios.");
+    tipL(pultHiBoost, pultHiBoostLabel, "Refuerza los agudos en la frecuencia elegida. Da brillo y aire.");
+    tipL(pultHiAtten, pultHiAttenLabel, "Suaviza los agudos desde la frecuencia elegida. Útil para bajar aspereza.");
+    tip(pultLowFreqS, "Elige en qué frecuencia actúan los controles de graves.");
+    tip(pultHiFreqS, "Elige en qué frecuencia actúa el refuerzo de agudos.");
+    tip(pultAttFreqS, "Elige desde qué frecuencia se suavizan los agudos.");
 
     // density
     tipL(densAmt, densAmtLabel, "Cuánto efecto aplica. Sube lo suave y baja lo fuerte, para una voz más pareja y presente.");
@@ -665,7 +675,7 @@ OhRightVoxAudioProcessorEditor::OhRightVoxAudioProcessorEditor(OhRightVoxAudioPr
     setupTooltips();
     {
         const auto tipFile = audioProcessor.presetFolder().getParentDirectory().getChildFile("tooltips_off.txt");
-        tipWin = std::make_unique<orv::OrvTooltipWindow>(this, 1000);
+        tipWin = std::make_unique<orv::OrvTooltipWindow>(this, 1500);
         tipWin->alwaysOn = &tipsBtn;
         tipWin->enabled = ! tipFile.existsAsFile();
         addAndMakeVisible(tipsBtn);

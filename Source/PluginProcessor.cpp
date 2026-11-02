@@ -180,9 +180,9 @@ void OhRightVoxAudioProcessor::prepareToPlay(double sampleRate, int samplesPerBl
         for (auto& a : adaaVt) a.reset();
         for (int c = 0; c < 2; ++c) { vtLoCut[c].reset(); vtLoBoost[c].reset(); vtMid[c].reset(); vtHiBoost[c].reset(); vtHiCut[c].reset(); }
         for (auto& v : vtCache) v = -1.0e9f;
-        adaaRadio.reset(); adaaRadio2.reset();
+        for (int c = 0; c < 2; ++c) { adaaRadio[c].reset(); adaaRadio2[c].reset(); }
         for (int c = 0; c < 2; ++c) { osColor[c] = {}; osFet[c] = {}; osVt[c] = {}; osTape[c] = {}; osDly[c] = {}; }
-        radioEnv = radioDc = 0.0f; deessLowEnv = sibSm = 0.0f; for (auto& r : dsLow) r[0] = r[1] = 0.0f;
+        radioEnv[0] = radioEnv[1] = radioDc[0] = radioDc[1] = 0.0f; deessLowEnv = sibSm = 0.0f; for (auto& r : dsLow) r[0] = r[1] = 0.0f;
     }
     for (int c = 0; c < 2; ++c)
     {
@@ -204,8 +204,8 @@ void OhRightVoxAudioProcessor::prepareToPlay(double sampleRate, int samplesPerBl
     reverbBuf.setSize(2, juce::jmax(samplesPerBlock, 64), false, true, true);
     sfxSize = (int) (sampleRate * 0.1) + 8;
     for (auto& b : sfxBuf) b.assign((size_t) sfxSize, 0.0f);
-    sfxWrite = 0; sfxLp[0] = sfxLp[1] = 0.0f; sfxLp2[0] = sfxLp2[1] = 0.0f; sfxHp[0] = sfxHp[1] = 0.0f; tapeLp[0] = tapeLp[1] = 0.0f;
-    radioHp[0] = radioHp[1] = 0.0f; radioLp[0] = radioLp[1] = radioLp[2] = 0.0f; lofiHold = 0.0f; lofiCount = 0;
+    sfxWrite = 0; for (auto& r : sfxLp) r[0] = r[1] = 0.0f; for (auto& r : sfxLp2) r[0] = r[1] = 0.0f; for (auto& r : sfxHp) r[0] = r[1] = 0.0f; tapeLp[0] = tapeLp[1] = 0.0f;
+    for (auto& r : radioHp) r[0] = r[1] = 0.0f; for (auto& r : radioLp) r[0] = r[1] = r[2] = 0.0f; lofiHold[0] = lofiHold[1] = 0.0f; lofiCount = 0;
     delaySize = (int) (sampleRate * 4.1) + 8;   // alcanza para 1/1 a 60 BPM
     for (auto& b : preBuf) b.assign((size_t) ((int) (sampleRate * 0.3) + 8), 0.0f);
     preWrite = 0; revTypeCache = -1; reverbWasOn = true;
@@ -722,23 +722,27 @@ void OhRightVoxAudioProcessor::processBlock(juce::AudioBuffer<float>& buffer, ju
         }
         else stateLA = 0.0f;
 
-        // SFX
+        // SFX: efectos EN CADENA, en el orden del panel: DOUBLE > CHORUS > WIDE > SLAP > LO-FI > RADIO > TAPE
+        // (lo que sale de un efecto entra al siguiente: si prendés DOUBLE y RADIO, el doble suena a radio)
         if (sfxActive && (anySfx || ! sfxDryOn))
         {
-            const float inL = s[0], inR = numCh > 1 ? s[1] : s[0];
-            const float midS = 0.5f * (inL + inR);
-            sfxBuf[0][(size_t) sfxWrite] = inL;
-            sfxBuf[1][(size_t) sfxWrite] = inR;
-            sfxBuf[2][(size_t) sfxWrite] = midS;
-
-            auto tap = [&](int ch, float delaySmp)
+            float x[2] = { s[0], numCh > 1 ? s[1] : s[0] };
+            bool dropDry = ! sfxDryOn;   // ORIGINAL apagado: la voz sin tocar no pasa; sigue solo lo que generan los efectos
+            auto stageIn = [&](int st)
+            {
+                sfxBuf[st * 3][(size_t) sfxWrite] = x[0];
+                sfxBuf[st * 3 + 1][(size_t) sfxWrite] = x[1];
+                sfxBuf[st * 3 + 2][(size_t) sfxWrite] = 0.5f * (x[0] + x[1]);
+            };
+            auto tap = [&](int st, int ch, float delaySmp)
             {
                 float rp = (float) sfxWrite - juce::jlimit(1.0f, (float) (sfxSize - 3), delaySmp);
                 if (rp < 0.0f) rp += (float) sfxSize;
                 int i0 = (int) rp; if (i0 >= sfxSize) i0 -= sfxSize; if (i0 < 0) i0 = 0;
                 const int i1 = (i0 + 1) % sfxSize;
                 const float fr = juce::jlimit(0.0f, 1.0f, rp - (float) i0);
-                return sfxBuf[ch][(size_t) i0] * (1.0f - fr) + sfxBuf[ch][(size_t) i1] * fr;
+                auto& b = sfxBuf[st * 3 + ch];
+                return b[(size_t) i0] * (1.0f - fr) + b[(size_t) i1] * fr;
             };
             float wet[2] = { 0.0f, 0.0f };
             auto addPan = [&](float v, float pan, float gain)
@@ -751,26 +755,45 @@ void OhRightVoxAudioProcessor::processBlock(juce::AudioBuffer<float>& buffer, ju
                 }
                 else wet[0] += v * gain * 0.7071f;
             };
+            // cierra una etapa que AGREGA voces: las copias pierden graves y se oscurecen con TONE, y se suman a lo que venía
+            auto finishAdd = [&](int st, float sq)
+            {
+                for (int c = 0; c < 2; ++c)
+                {
+                    sfxHp[st][c] = (1.0f - sfxHpA) * wet[c] + sfxHpA * sfxHp[st][c];
+                    const float w = wet[c] - sfxHp[st][c];
+                    sfxLp[st][c] = (1.0f - sfxLpA) * w + sfxLpA * sfxLp[st][c];
+                    sfxLp2[st][c] = (1.0f - sfxLpA) * sfxLp[st][c] + sfxLpA * sfxLp2[st][c];
+                    wet[c] = sfxLp2[st][c];
+                }
+                const float nrm = dropDry ? 1.0f : 1.0f / std::sqrt(1.0f + 0.4f * sq);
+                for (int c = 0; c < 2; ++c) x[c] = ((dropDry ? 0.0f : x[c]) + wet[c]) * nrm;
+                dropDry = false;
+                wet[0] = wet[1] = 0.0f;
+            };
+            auto blend = [&](int c, float proc, float m) { return (dropDry ? 0.0f : x[c] * (1.0f - m)) + proc * m; };
 
             if (mxDouble > 0.0f)      // doubler: dos copias apenas desfasadas que "respiran", abiertas a los costados
             {
+                stageIn(0);
                 const float depth = (0.0010f + 0.0030f * sfxM) * sr;
-                // deriva lenta al azar + cada copia un poco más oscura que la otra: suena a segunda toma real
                 for (int i = 0; i < 3; ++i)
                 {
                     sfxSeed = sfxSeed * 1664525u + 1013904223u;
                     const float nz = (float) (sfxSeed >> 8) / 8388608.0f - 1.0f;
                     sfxWn[i] += 0.00004f * (nz * 3.0f - sfxWn[i]);
                 }
-                const float dA = tap(2, 0.019f * sr + depth * (0.6f * std::sin(sfxPh[0]) + 2.0f * sfxWn[0]));
-                const float dB = tap(2, 0.027f * sr + depth * (0.6f * std::sin(sfxPh[1]) + 2.0f * sfxWn[1]));
+                const float dA = tap(0, 2, 0.019f * sr + depth * (0.6f * std::sin(sfxPh[0]) + 2.0f * sfxWn[0]));
+                const float dB = tap(0, 2, 0.027f * sr + depth * (0.6f * std::sin(sfxPh[1]) + 2.0f * sfxWn[1]));
                 sfxDblLp[0] += 0.62f * (dA - sfxDblLp[0]);
                 sfxDblLp[1] += 0.48f * (dB - sfxDblLp[1]);
                 addPan(sfxDblLp[0], -sfxW, mxDouble);
                 addPan(sfxDblLp[1], sfxW, mxDouble * 0.92f);
+                finishAdd(0, mxDouble * mxDouble * 1.85f);
             }
             if (mxChorus > 0.0f)      // chorus: tres voces moduladas
             {
+                stageIn(1);
                 if (mxDouble <= 0.0f)
                     for (int i = 0; i < 3; ++i)
                     {
@@ -779,54 +802,63 @@ void OhRightVoxAudioProcessor::processBlock(juce::AudioBuffer<float>& buffer, ju
                     }
                 const float depth = (0.0010f + 0.0040f * sfxM) * sr;
                 for (int i = 0; i < 3; ++i)
-                    addPan(tap(2, 0.013f * sr + depth * (std::sin(sfxPh[i] + (float) i * 2.094f) + 1.2f * sfxWn[i])), ((float) i - 1.0f) * sfxW, mxChorus * 0.85f);
+                    addPan(tap(1, 2, 0.013f * sr + depth * (std::sin(sfxPh[i] + (float) i * 2.094f) + 1.2f * sfxWn[i])), ((float) i - 1.0f) * sfxW, mxChorus * 0.85f);
+                finishAdd(1, mxChorus * mxChorus * 2.2f);
             }
             if (mxWide > 0.0f)        // widener: copias cruzadas retrasadas unos ms
             {
-                addPan(tap(1, 0.011f * sr), -sfxW, mxWide * 0.85f);
-                addPan(tap(0, 0.017f * sr), sfxW, mxWide * 0.85f);
+                stageIn(2);
+                addPan(tap(2, 1, 0.011f * sr), -sfxW, mxWide * 0.85f);
+                addPan(tap(2, 0, 0.017f * sr), sfxW, mxWide * 0.85f);
+                finishAdd(2, mxWide * mxWide * 1.45f);
             }
             if (mxSlap > 0.0f)
-                addPan(tap(2, 0.085f * sr), 0.3f * sfxW, mxSlap * 0.8f);
-            if (mxLofi > 0.0f)
             {
-                if (++lofiCount >= lofiStep) { lofiCount = 0; lofiHold = std::round(midS * 96.0f) / 96.0f; }
-                addPan(lofiHold, 0.0f, mxLofi * 0.6f);
+                stageIn(3);
+                addPan(tap(3, 2, 0.085f * sr), 0.3f * sfxW, mxSlap * 0.8f);
+                finishAdd(3, mxSlap * mxSlap * 0.64f);
+            }
+            if (mxLofi > 0.0f)        // lo-fi: baja la resolución (se mezcla con lo que venga de antes)
+            {
+                if (++lofiCount >= lofiStep) { lofiCount = 0; lofiHold[0] = std::round(x[0] * 96.0f) / 96.0f; lofiHold[1] = std::round(x[1] * 96.0f) / 96.0f; }
+                const float m = juce::jmin(1.0f, mxLofi);
+                const float y0 = blend(0, lofiHold[0], m), y1 = blend(1, lofiHold[1], m);
+                x[0] = y0; x[1] = y1; dropDry = false;
             }
             if (mxRadio > 0.0f)       // radio saturada (estilo Travis): banda angosta, muy comprimida y rota por dos etapas de distorsión
             {
-                float r = midS;
-                radioHp[0] = (1.0f - radHpA) * r + radHpA * radioHp[0];
-                r -= radioHp[0];
-                radioHp[1] = (1.0f - radHpA) * r + radHpA * radioHp[1];
-                r -= radioHp[1];
-                // compresión brutal: la voz llega siempre fuerte y pegada a la distorsión
-                radioEnv = juce::jmax(std::abs(r), radioEnv * radEnvRel);
-                r *= juce::jmin(24.0f, 0.22f / (radioEnv + 0.004f));
-                // etapa 1: saturación asimétrica (arma armónicos pares, suena "sucio")
-                float d1 = adaaRadio.process(r * 5.0f + 0.35f);
-                radioDc += 0.0005f * (d1 - radioDc);
-                d1 -= radioDc;
-                radioLp[0] = (1.0f - radLpA) * d1 + radLpA * radioLp[0];
-                radioLp[1] = (1.0f - radLpA) * radioLp[0] + radLpA * radioLp[1];
-                // etapa 2: segundo golpe de distorsión, casi recorte
-                float d2 = adaaRadio2.process(radioLp[1] * 4.0f) * 0.5f;
-                radioLp[2] = (1.0f - radLp2A) * d2 + radLp2A * radioLp[2];
-                addPan(radioLp[2], 0.0f, mxRadio * 1.15f);
+                const float m = juce::jmin(1.0f, mxRadio * 0.8f);
+                float rv[2] = { 0.0f, 0.0f };
+                for (int c = 0; c < (numCh > 1 ? 2 : 1); ++c)
+                {
+                    float r = x[c];
+                    radioHp[c][0] = (1.0f - radHpA) * r + radHpA * radioHp[c][0];
+                    r -= radioHp[c][0];
+                    radioHp[c][1] = (1.0f - radHpA) * r + radHpA * radioHp[c][1];
+                    r -= radioHp[c][1];
+                    // compresión brutal: la voz llega siempre fuerte y pegada a la distorsión
+                    radioEnv[c] = juce::jmax(std::abs(r), radioEnv[c] * radEnvRel);
+                    r *= juce::jmin(24.0f, 0.22f / (radioEnv[c] + 0.004f));
+                    // etapa 1: saturación asimétrica (arma armónicos pares, suena "sucio")
+                    float d1 = adaaRadio[c].process(r * 5.0f + 0.35f);
+                    radioDc[c] += 0.0005f * (d1 - radioDc[c]);
+                    d1 -= radioDc[c];
+                    radioLp[c][0] = (1.0f - radLpA) * d1 + radLpA * radioLp[c][0];
+                    radioLp[c][1] = (1.0f - radLpA) * radioLp[c][0] + radLpA * radioLp[c][1];
+                    // etapa 2: segundo golpe de distorsión, casi recorte
+                    const float d2 = adaaRadio2[c].process(radioLp[c][1] * 4.0f) * 0.5f;
+                    radioLp[c][2] = (1.0f - radLp2A) * d2 + radLp2A * radioLp[c][2];
+                    rv[c] = radioLp[c][2] * 1.6f;
+                }
+                if (numCh < 2) rv[1] = rv[0];
+                const float y0 = blend(0, rv[0], m), y1 = blend(1, rv[1], m);
+                x[0] = y0; x[1] = y1; dropDry = false;
             }
+            if (dropDry) { x[0] = x[1] = 0.0f; }   // ORIGINAL apagado y ningún efecto activo
 
-            // las voces agregadas pierden graves (para que no ensucien) y se oscurecen con TONE
-            for (int c = 0; c < 2; ++c)
-            {
-                sfxHp[c] = (1.0f - sfxHpA) * wet[c] + sfxHpA * sfxHp[c];
-                float w = wet[c] - sfxHp[c];
-                sfxLp[c] = (1.0f - sfxLpA) * w + sfxLpA * sfxLp[c];
-                sfxLp2[c] = (1.0f - sfxLpA) * sfxLp[c] + sfxLpA * sfxLp2[c];
-                wet[c] = sfxLp2[c];
-            }
             for (int c = 0; c < numCh; ++c)
             {
-                float y = ((sfxDryOn ? s[c] : 0.0f) + wet[c]) * sfxNorm;
+                float y = x[c];
                 if (mxTape > 0.0f)   // cinta: saturación en paralelo, cuanto más MIX más calentita
                 {
                     const float k = 1.0f + 5.0f * mxTape;
