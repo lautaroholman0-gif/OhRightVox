@@ -92,7 +92,7 @@ private:
     orv::DeessGraph deessGraph;
     orv::PultecGraph pultGraph;
     orv::VuMeter vu1176 { "GAIN REDUCTION" }, vuLA { "VU" };
-    orv::ChoiceButtons ratioButtons, modeButtons;
+    orv::ChoiceButtons ratioButtons, modeButtons, hpfSlopeB;
     orv::RadioList delayTypeList, reverbTypeList;
     orv::OrvSlider pultLowFreqS, pultHiFreqS, pultAttFreqS;   // selectores de frecuencia (perillas de pasos)
     juce::Label pultSecLabel[3];

@@ -197,6 +197,7 @@ OhRightVoxAudioProcessorEditor::OhRightVoxAudioProcessorEditor(OhRightVoxAudioPr
       modeButtons(p, "laMode", juce::StringArray { "COMP", "LIMIT" }, col::teal, true),
       delayTypeList(p, "delayType", juce::StringArray { "Tape", "Analog", "Digital", "Ping-Pong" }, col::teal),
       reverbTypeList(p, "reverbType", juce::StringArray { "Plate", "Hall", "Room", "Ambience" }, col::magenta),
+      hpfSlopeB(p, "hpfSlope", juce::StringArray { "12", "24", "48" }, col::teal, false, 11.0f),
       densSpeedB(p, "densSpeed", juce::StringArray { "FAST", "MED", "SLOW" }, col::magenta, false, 10.0f)
 {
     setLookAndFeel(&lnf);
@@ -250,6 +251,11 @@ OhRightVoxAudioProcessorEditor::OhRightVoxAudioProcessorEditor(OhRightVoxAudioPr
     delaySync.setMouseCursor(juce::MouseCursor::PointingHandCursor);
     addAndMakeVisible(delaySync);
     gateBypass.setButtonText("Bypass");
+    addAndMakeVisible(hpfSlopeB);
+    hpfSlopeB.tips = juce::StringArray {
+        T("Corte de graves suave: 12 dB por octava."),
+        T("Corte de graves más firme: 24 dB por octava."),
+        T("Corte de graves muy firme: 48 dB por octava. Limpia los graves como el Pro-Q.") };
     eqColor.setButtonText("COLOR");
     eqColor.setColour(juce::ToggleButton::tickColourId, col::teal);
     eqColor.setMouseCursor(juce::MouseCursor::PointingHandCursor);
@@ -1351,6 +1357,7 @@ void OhRightVoxAudioProcessorEditor::resized()
     eqExpand.setBounds(eqGraph.getRight() - 44, eqGraph.getY() + 4, 40, 20);
     eqExpand.toFront(false);
     eqColor.setBounds(eqRect.getRight() - 84, eqRect.getY() + 8, 74, 24);
+    hpfSlopeB.setBounds(eqRect.getX() + 12, eqRect.getY() + 8, 90, 24);
     {
         juce::Slider* ks[3] = { &eqFreq, &eqGain, &eqQ };
         juce::Label* ls[3] = { &eqFreqLabel, &eqGainLabel, &eqQLabel };

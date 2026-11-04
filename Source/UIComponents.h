@@ -1035,7 +1035,12 @@ namespace orv
             const double sr = proc.getSampleRate() > 0.0 ? proc.getSampleRate() : 48000.0;
             auto gain = [] (float db) { return juce::Decibels::decibelsToGain (db); };
             const bool hpfOn = param ("hpfOn") > 0.5f;
-            auto cHpf  = C::makeHighPass (sr, param ("hpfFreq"), 0.7071f);
+            const int hpfSlopeI = juce::jlimit (0, 2, juce::roundToInt (param ("hpfSlope")));
+            static const float hq24[2] = { 0.5412f, 1.3066f }, hq48[4] = { 0.5098f, 0.6013f, 0.8999f, 2.5629f };
+            auto cHpf  = C::makeHighPass (sr, param ("hpfFreq"), hpfSlopeI == 0 ? 0.7071f : (hpfSlopeI == 1 ? hq24[0] : hq48[0]));
+            std::vector<C::Ptr> cHpfX;
+            for (int k = 0; k < (hpfSlopeI == 0 ? 0 : (hpfSlopeI == 1 ? 1 : 3)); ++k)
+                cHpfX.push_back (C::makeHighPass (sr, param ("hpfFreq"), hpfSlopeI == 1 ? hq24[1] : hq48[k + 1]));
             auto cLow  = C::makeLowShelf (sr, param ("eqLowFreq"), param ("eqLowQ"), gain (param ("eqLowGain")));
             auto cMid  = orvdsp::peakMatched (sr, param ("eqMidFreq"), param ("eqMidQ"), gain (param ("eqMidGain")));
             auto cHiM  = orvdsp::peakMatched (sr, param ("eqHiMidFreq"), param ("eqHiMidQ"), gain (param ("eqHiMidGain")));
@@ -1051,7 +1056,7 @@ namespace orv
                 float mag = cLow->getMagnitudeForFrequency (f, sr) * cMid->getMagnitudeForFrequency (f, sr)
                           * cHiM->getMagnitudeForFrequency (f, sr) * cHigh->getMagnitudeForFrequency (f, sr)
                           * cLoM->getMagnitudeForFrequency (f, sr) * cPres->getMagnitudeForFrequency (f, sr);
-                if (hpfOn) mag *= cHpf->getMagnitudeForFrequency (f, sr);
+                if (hpfOn) { mag *= cHpf->getMagnitudeForFrequency (f, sr); for (auto& hx : cHpfX) mag *= hx->getMagnitudeForFrequency (f, sr); }
                 const float y = yDb (juce::Decibels::gainToDecibels (mag, -60.0f));
                 if (px == 0) curve.startNewSubPath (r.getX(), y); else curve.lineTo (r.getX() + (float) px, y);
             }

@@ -300,7 +300,7 @@ public:
 
 private:
     using Filter = juce::dsp::IIR::Filter<float>;
-    void updateEq(const float (&v)[19]);
+    void updateEq(const float (&v)[20]);
     void updatePultec(const orvdsp::PultecSettings&);
     void updateVt(const float (&v)[11]);
 
@@ -320,7 +320,11 @@ private:
     double currentSampleRate = 44100.0;
 
     Filter hpf[2], low[2], mid[2], hiMid[2], high[2], loMid[2], pres[2];
-    float eqCache[19] = {};
+    float eqCache[20] = {};
+    Filter hpfX[2][3];   // etapas extra del corte de graves (24 y 48 dB/oct)
+    int hpfStages = 1;
+    float laMs = 0.0f;
+    float vtDc[2][2] = {};
     float state1176 = 0.0f, stF1176 = 0.0f, stS1176 = 0.0f, stateLA = 0.0f;   // reducción de ganancia actual (dB)
     orvdsp::Os2 osColor[2], osFet[2], osVt[2], osTape[2], osDly[2];
     orvdsp::AdaaTanh adaaRadio[2], adaaRadio2[2];
