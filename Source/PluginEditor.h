@@ -57,6 +57,15 @@ private:
     float gripStartScale = 1.0f, gripStartW = 1.0f, curScale = 0.82f;
     std::unique_ptr<juce::AudioProcessorValueTreeState::ButtonAttachment> deessWideAttach;
     std::unique_ptr<juce::AudioProcessorValueTreeState::ButtonAttachment> bypassAllAttach;
+    juce::ToggleButton sslOn;
+    orv::OrvSlider sslThr, sslMakeup, sslMix;
+    juce::Label sslThrLabel, sslMakeupLabel, sslMixLabel, sslRatioLabel, sslAtkLabel, sslRelLabel;
+    orv::ChoiceButtons sslRatioB, sslAtkB, sslRelB;
+    orv::VuMeter vuSSL { "GAIN REDUCTION" };
+    float grSSLShown = 0.0f;
+    juce::Rectangle<int> sslRect;
+    std::unique_ptr<juce::AudioProcessorValueTreeState::SliderAttachment> sslThrA, sslMakeupA, sslMixA;
+    std::unique_ptr<juce::AudioProcessorValueTreeState::ButtonAttachment> sslOnA;
     juce::ToggleButton sfxOn, deessSolo, gateBypass, vtOn, densOn, eqColor, c76On, laOn, deessOn, pultOn, delayOn, reverbOn, delaySync;
     orv::OrvSlider inGain, output;
     orv::OrvSlider gateThr, gateRel, gateAtk;
@@ -73,6 +82,9 @@ private:
     double lastTapMs = 0.0;
     std::unique_ptr<juce::AudioProcessorValueTreeState::SliderAttachment> reverbPreAttach, reverbDuckAttach;
     orv::OrvSlider densAmt;
+    orv::OrvSlider dx[10];   // DENSITY extra: depth, up, down, thr, lowG, midG, highG, xLo, xHi, out
+    juce::Label dxL[10];
+    std::unique_ptr<juce::AudioProcessorValueTreeState::SliderAttachment> dxA[10];
     orv::ChoiceButtons densSpeedB;
     orv::OrvSlider vtLoCut, vtLoBoost, vtMid, vtHiBoost, vtHfQ, vtHiCut, vtIn;
     orv::OrvSlider vtLoCutF, vtLoBoostF, vtMidF, vtHiBoostF, vtHiCutF;   // perillas de pasos (frecuencia)
@@ -93,7 +105,7 @@ private:
     orv::GateGraph gateGraph;
     orv::DeessGraph deessGraph;
     orv::PultecGraph pultGraph;
-    orv::VuMeter vu1176 { "GAIN REDUCTION" }, vuLA { "VU" };
+    orv::VuMeter vu1176 { "GAIN REDUCTION" }, vuLA { "GAIN REDUCTION" };
     orv::ChoiceButtons ratioButtons, modeButtons, hpfSlopeB, lpfSlopeB, eqTypeB;
     orv::RadioList delayTypeList, reverbTypeList;
     orv::OrvSlider pultLowFreqS, pultHiFreqS, pultAttFreqS;   // selectores de frecuencia (perillas de pasos)
@@ -118,7 +130,7 @@ private:
     orv::TabStrip tabs;
     std::unique_ptr<orv::AutoMixPage> autoPage;
     int curTab = 0;
-    juce::Rectangle<int> contentArea { 120, 100, 1548, 692 }, infoCard;
+    juce::Rectangle<int> contentArea { 120, 100, 1548, 692 }, infoCard, densBars;
     void setTab(int);
     void layoutStage();
     juce::Rectangle<int> tabModuleRect(int) const;

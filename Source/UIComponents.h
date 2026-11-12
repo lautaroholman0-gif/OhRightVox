@@ -212,65 +212,70 @@ namespace orv
             }
             else
             {
-                // escala de puntos tenues + arco blanco fino con brillo (valor actual)
-                const int nDots = 27;
-                const float dotR = r - 3.0f;
-                {   // canal hundido por donde corre el arco del valor
-                    juce::Path groove;
-                    groove.addCentredArc (c.x, c.y, dotR, dotR, 0.0f, startAngle, endAngle, true);
-                    g.setColour (juce::Colour (0x77000000));
-                    g.strokePath (groove, juce::PathStrokeType (6.5f, juce::PathStrokeType::curved, juce::PathStrokeType::rounded));
-                    g.setColour (juce::Colour (0x14ffffff));
-                    g.strokePath (groove, juce::PathStrokeType (1.0f));
-                }
-                for (int i = 0; i < nDots; ++i)
+                // estilo moderno: arco grueso violeta + marcas finas + cuerpo oscuro con relieve suave
+                const juce::Colour vio (0xff9061ff);
+                const float arcR = r - 5.0f, arcW = juce::jmax(3.5f, r * 0.075f);
                 {
-                    const float t = (float) i / (float) (nDots - 1);
-                    const float a = startAngle + t * (endAngle - startAngle);
-                    g.setColour (juce::Colour (0x33ffffff));
-                    g.fillEllipse (c.x + std::sin (a) * dotR - 1.2f, c.y - std::cos (a) * dotR - 1.2f, 2.4f, 2.4f);
+                    juce::Path groove;
+                    groove.addCentredArc (c.x, c.y, arcR, arcR, 0.0f, startAngle, endAngle, true);
+                    g.setColour (juce::Colour (0xff1d1d22));
+                    g.strokePath (groove, juce::PathStrokeType (arcW, juce::PathStrokeType::curved, juce::PathStrokeType::rounded));
                 }
                 if (pos > 0.002f)
                 {
                     juce::Path value;
-                    value.addCentredArc (c.x, c.y, dotR, dotR, 0.0f, startAngle, angle, true);
-                    g.setColour (accent.withAlpha (0.30f));
-                    g.strokePath (value, juce::PathStrokeType (6.0f, juce::PathStrokeType::curved, juce::PathStrokeType::rounded));
-                    g.setColour (accent.withAlpha (0.55f));
-                    g.strokePath (value, juce::PathStrokeType (3.4f, juce::PathStrokeType::curved, juce::PathStrokeType::rounded));
-                    g.setColour (juce::Colours::white);
-                    g.strokePath (value, juce::PathStrokeType (1.8f, juce::PathStrokeType::curved, juce::PathStrokeType::rounded));
+                    value.addCentredArc (c.x, c.y, arcR, arcR, 0.0f, startAngle, angle, true);
+                    g.setColour (vio.withAlpha (0.28f));
+                    g.strokePath (value, juce::PathStrokeType (arcW + 4.0f, juce::PathStrokeType::curved, juce::PathStrokeType::rounded));
+                    g.setColour (vio);
+                    g.strokePath (value, juce::PathStrokeType (arcW, juce::PathStrokeType::curved, juce::PathStrokeType::rounded));
                 }
-                bodyR = r * 0.74f;
+                if (r > 30.0f)   // marcas finas alrededor (solo en perillas grandes)
+                {
+                    const float tr0 = r * 0.77f, tr1 = r * 0.82f;
+                    for (int i = 0; i < 21; ++i)
+                    {
+                        const float a = startAngle + (float) i / 20.0f * (endAngle - startAngle);
+                        g.setColour (juce::Colour (i % 5 == 0 ? 0x66ffffff : 0x2effffff));
+                        g.drawLine (c.x + std::sin (a) * tr0, c.y - std::cos (a) * tr0, c.x + std::sin (a) * tr1, c.y - std::cos (a) * tr1, i % 5 == 0 ? 1.4f : 1.0f);
+                    }
+                }
+                bodyR = r * (r > 30.0f ? 0.70f : 0.74f);
             }
 
-            for (int k = 4; k >= 1; --k)   // sombra suave debajo de la perilla
+            const bool plain0 = ! (silver || pultec || teardrop || marks.size() > 1);
+            for (int k = 6; k >= 1; --k)   // sombra suave debajo de la perilla
             {
-                g.setColour (juce::Colour ((juce::uint8) 0, (juce::uint8) 0, (juce::uint8) 0, 0.20f));
+                g.setColour (juce::Colour ((juce::uint8) 0, (juce::uint8) 0, (juce::uint8) 0, plain0 ? 0.16f : 0.20f));
                 g.fillEllipse (c.x - bodyR - (float) k, c.y - bodyR + 2.0f - (float) k * 0.5f, (bodyR + (float) k) * 2.0f, (bodyR + (float) k) * 2.0f + (float) k);
+            }
+            if (plain0)
+            {
+                juce::ColourGradient rim (juce::Colour (0xff3a3a40), c.x, c.y - bodyR, juce::Colour (0xff0c0c0e), c.x, c.y + bodyR, false);
+                g.setGradientFill (rim);
+                g.fillEllipse (c.x - bodyR, c.y - bodyR, bodyR * 2.0f, bodyR * 2.0f);
+                const float fr = bodyR * 0.88f;
+                juce::ColourGradient face (juce::Colour (0xff222226), c.x, c.y - fr, juce::Colour (0xff131316), c.x, c.y + fr, false);
+                g.setGradientFill (face);
+                g.fillEllipse (c.x - fr, c.y - fr, fr * 2.0f, fr * 2.0f);
+                g.setColour (juce::Colour (0xff050506));
+                g.drawEllipse (c.x - bodyR, c.y - bodyR, bodyR * 2.0f, bodyR * 2.0f, 1.2f);
+                // punto indicador cerca del borde
+                const float ir = bodyR * 0.70f, dr = juce::jmax(2.2f, bodyR * 0.07f);
+                g.setColour (juce::Colour (0xff9061ff).withAlpha (0.35f));
+                g.fillEllipse (c.x + sx * ir - dr * 2.0f, c.y - cy * ir - dr * 2.0f, dr * 4.0f, dr * 4.0f);
+                g.setColour (juce::Colour (0xfff2eeff));
+                g.fillEllipse (c.x + sx * ir - dr, c.y - cy * ir - dr, dr * 2.0f, dr * 2.0f);
+                return;
             }
             juce::ColourGradient grad (juce::Colour (0xff5a5a63), c.x - bodyR * 0.5f, c.y - bodyR,
                                        juce::Colour (0xff0e0e11), c.x + bodyR * 0.5f, c.y + bodyR, false);
             g.setGradientFill (grad);
             g.fillEllipse (c.x - bodyR, c.y - bodyR, bodyR * 2.0f, bodyR * 2.0f);
-            if (! (silver || pultec || teardrop || marks.size() > 1))
-            {
-                // cara interior hundida con luz arriba: se ve mecanizada, no plana
-                const float fr = bodyR * 0.80f;
-                juce::ColourGradient face (juce::Colour (0xff34343b), c.x, c.y - fr, juce::Colour (0xff17171b), c.x, c.y + fr, false);
-                g.setGradientFill (face);
-                g.fillEllipse (c.x - fr, c.y - fr, fr * 2.0f, fr * 2.0f);
-                juce::ColourGradient shine (juce::Colour (0x30ffffff), c.x - fr * 0.35f, c.y - fr * 0.55f, juce::Colours::transparentWhite, c.x - fr * 0.35f, c.y + fr * 0.2f, true);
-                g.setGradientFill (shine);
-                g.fillEllipse (c.x - fr, c.y - fr, fr * 2.0f, fr * 2.0f);
-                g.setColour (juce::Colour (0x66000000));
-                g.drawEllipse (c.x - fr, c.y - fr, fr * 2.0f, fr * 2.0f, 1.0f);
-            }
             g.setColour (juce::Colour (0xff09090b));
             g.drawEllipse (c.x - bodyR, c.y - bodyR, bodyR * 2.0f, bodyR * 2.0f, 1.5f);
             g.setColour (juce::Colour (0x22ffffff));
             g.drawEllipse (c.x - bodyR + 2.0f, c.y - bodyR + 2.0f, bodyR * 2.0f - 4.0f, bodyR * 2.0f - 4.0f, 1.0f);
-
             const bool plainStyle = ! (silver || pultec || teardrop || marks.size() > 1);
             if (plainStyle)
             {
@@ -538,68 +543,60 @@ namespace orv
         void paint (juce::Graphics& g) override
         {
             const auto outer = getLocalBounds().toFloat().reduced (0.5f);
-            g.setGradientFill (juce::ColourGradient (juce::Colour (0xff262c33), 0.0f, outer.getY(),
-                                                     juce::Colour (0xff0b0e11), 0.0f, outer.getBottom(), false));
-            g.fillRoundedRectangle (outer, 12.0f);
-            g.setColour (juce::Colour (0xff3a434d));
-            g.drawRoundedRectangle (outer, 12.0f, 1.0f);
-            for (auto pt : { juce::Point<float> (outer.getX() + 8.0f, outer.getY() + 8.0f), juce::Point<float> (outer.getRight() - 8.0f, outer.getY() + 8.0f),
-                             juce::Point<float> (outer.getX() + 8.0f, outer.getBottom() - 8.0f), juce::Point<float> (outer.getRight() - 8.0f, outer.getBottom() - 8.0f) })
-            {
-                g.setColour (juce::Colour (0xff050608));
-                g.fillEllipse (pt.x - 3.0f, pt.y - 3.0f, 6.0f, 6.0f);
-                g.setColour (juce::Colour (0xff5a636d));
-                g.drawLine (pt.x - 2.0f, pt.y + 2.0f, pt.x + 2.0f, pt.y - 2.0f, 1.0f);
-            }
-
-            const auto b = outer.reduced (13.0f, 12.0f);
-            juce::ColourGradient face (juce::Colour (0xfff8eed6), b.getCentreX(), b.getBottom(),
-                                       juce::Colour (0xffdbc99a), b.getCentreX(), b.getY(), false);
-            g.setGradientFill (face);
-            g.fillRoundedRectangle (b, 6.0f);
-
+            const juce::Colour vio (0xff9061ff);
+            g.setGradientFill (juce::ColourGradient (juce::Colour (0xff2a2a2f), 0.0f, outer.getY(), juce::Colour (0xff111114), 0.0f, outer.getBottom(), false));
+            g.fillRoundedRectangle (outer, 14.0f);
+            g.setColour (juce::Colour (0xff3a3a41));
+            g.drawRoundedRectangle (outer, 14.0f, 1.0f);
+            const auto b = outer.reduced (10.0f);
+            g.setColour (juce::Colour (0xff09090b));
+            g.fillRoundedRectangle (b, 9.0f);
             {
                 juce::Graphics::ScopedSaveState ss (g);
-                juce::Path clip;
-                clip.addRoundedRectangle (b, 6.0f);
+                juce::Path clip; clip.addRoundedRectangle (b, 9.0f);
                 g.reduceClipRegion (clip);
+                // rejilla fina de fondo
+                g.setColour (juce::Colour (0x10ffffff));
+                for (float x = b.getX() + 6.0f; x < b.getRight(); x += 7.0f) g.drawVerticalLine ((int) x, b.getY(), b.getBottom());
+                for (float y = b.getY() + 6.0f; y < b.getBottom(); y += 7.0f) g.drawHorizontalLine ((int) y, b.getX(), b.getRight());
+                g.setGradientFill (juce::ColourGradient (juce::Colour (0x00000000), b.getCentreX(), b.getBottom(), juce::Colour (0xcc000000), b.getCentreX(), b.getY(), false));
+                g.fillRect (b);   // oscurece hacia arriba y deja la parte baja luminosa
 
                 const float px = b.getCentreX();
-                const float a0 = juce::degreesToRadians (55.0f);
-                // el radio se limita por el ancho para que se vean todos los numeros (0 y 20) en cualquier tamano
-                const float R = juce::jmin (b.getHeight(), (b.getWidth() * 0.5f - 14.0f) / (0.69f * std::sin (a0) + 0.02f) * 0.98f);
-                const float py = b.getY() + b.getHeight() * 0.24f + R * 0.9f;
-                auto ang = [&] (float db) { return juce::jmap (db, 0.0f, 20.0f, a0, -a0); };
+                const float a0 = juce::degreesToRadians (58.0f);
+                const float R = juce::jmin (b.getWidth() * 0.5f / std::sin (a0) * 0.80f, b.getHeight() * 0.82f);
+                const float py = b.getY() + b.getHeight() * 0.30f + R * 0.90f;
+                auto ang = [&] (float db) { return juce::jmap (db, 0.0f, 18.0f, a0, -a0); };
                 auto pt = [&] (float a, float rad) { return juce::Point<float> (px + rad * std::sin (a), py - rad * std::cos (a)); };
+                const float fs = juce::jlimit (9.0f, 14.0f, b.getHeight() * 0.045f);
 
-                const juce::Colour inkC (0xff3b2b1e), redC (0xffb3261e);
-                for (int db = 0; db <= 20; ++db)
+                g.setColour (juce::Colour (0xffe9e9ee).withAlpha (0.85f));
+                g.setFont (font (fs, false).withExtraKerningFactor (0.16f));
+                g.drawText (caption.isNotEmpty() ? caption : juce::String ("GAIN REDUCTION"), b.withHeight (b.getHeight() * 0.20f).withY (b.getY() + b.getHeight() * 0.06f), juce::Justification::centred);
+
+                juce::Path arc;
+                arc.addCentredArc (px, py, R, R, 0.0f, -a0, a0, true);
+                g.setColour (juce::Colour (0xffd9d9e0));
+                g.strokePath (arc, juce::PathStrokeType (2.0f));
+                for (int db = 0; db <= 18; ++db)
                 {
-                    const bool major = db == 0 || db == 3 || db == 6 || db == 10 || db == 15 || db == 20;
-                    g.setColour (db >= 10 ? redC : inkC);
-                    g.drawLine (juce::Line<float> (pt (ang ((float) db), R * (major ? 0.80f : 0.84f)),
-                                                   pt (ang ((float) db), R * 0.90f)), major ? 1.8f : 1.0f);
+                    const bool major = db % 3 == 0;
+                    g.setColour (juce::Colour (major ? 0xffe9e9ee : 0x88c9c9d0));
+                    g.drawLine (juce::Line<float> (pt (ang ((float) db), R * (major ? 0.90f : 0.94f)), pt (ang ((float) db), R)), major ? 1.6f : 1.0f);
                     if (major)
                     {
-                        g.setFont (font (10.0f, true));
-                        g.drawText (juce::String (db), juce::Rectangle<float> (24.0f, 12.0f).withCentre (pt (ang ((float) db), R * 0.69f)),
-                                    juce::Justification::centred);
+                        g.setColour (juce::Colour (0xffd0d0d8));
+                        g.setFont (font (fs, false));
+                        g.drawText (juce::String (db), juce::Rectangle<float> (26.0f, 14.0f).withCentre (pt (ang ((float) db), R * 0.78f)), juce::Justification::centred);
                     }
                 }
-                g.setColour (inkC.withAlpha (0.75f));
-                g.setFont (font (9.0f, true));
-                g.drawText (caption, b.withTop (b.getBottom() - 18.0f), juce::Justification::centred);
-
-                const float a = ang (juce::jlimit (0.0f, 20.0f, gr));
-                g.setColour (juce::Colour (0x44000000));
-                g.drawLine (px + 1.5f, py + 1.5f, pt (a, R * 0.92f).x + 1.5f, pt (a, R * 0.92f).y + 1.5f, 2.0f);
-                g.setColour (juce::Colour (0xffd7351f));
-                g.drawLine (juce::Line<float> (juce::Point<float> (px, py), pt (a, R * 0.92f)), 2.0f);
-                g.setColour (juce::Colour (0xff1c1522));
-                g.fillEllipse (px - 8.0f, py - 8.0f, 16.0f, 16.0f);
+                const float a = ang (juce::jlimit (0.0f, 18.0f, gr));
+                const auto tip = pt (a, R * 0.97f);
+                g.setColour (vio.withAlpha (0.35f));
+                g.drawLine (px, py, tip.x, tip.y, 5.0f);
+                g.setColour (juce::Colour (0xfff4f4f8));
+                g.drawLine (juce::Line<float> (juce::Point<float> (px, py), tip), 2.2f);
             }
-            g.setColour (juce::Colour (0xff050608));
-            g.drawRoundedRectangle (b, 6.0f, 2.0f);
         }
 
     private:

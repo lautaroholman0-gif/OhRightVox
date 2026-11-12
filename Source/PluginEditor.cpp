@@ -1,6 +1,8 @@
 #include "PluginEditor.h"
 #include "OrvAssets.h"
 
+static const int kTabOrder[13] = { 0, 1, 2, 12, 3, 4, 5, 6, 7, 8, 9, 10, 11 };   // orden visual de las pestañas (12 = SSL COMP)
+
 using namespace orv;
 
 namespace
@@ -98,6 +100,12 @@ void OhRightVoxAudioProcessorEditor::setupTooltips()
 
     // density
     tipL(densAmt, densAmtLabel, "Cuánto efecto aplica. Sube lo suave y baja lo fuerte, para una voz más pareja y presente.");
+    {
+        static const char* tp2[10] = { "Qué tan a fondo trabajan las 3 bandas (100 % = como antes).", "Cuánto sube lo suave. 0 = no levanta nada.", "Cuánto baja lo fuerte. 0 = no baja nada.",
+                                       "Mueve los dos umbrales: arriba comprime menos, abajo comprime más.", "Volumen de la banda de graves.", "Volumen de la banda de medios.", "Volumen de la banda de agudos.",
+                                       "Dónde se cortan graves y medios.", "Dónde se cortan medios y agudos.", "Volumen de salida del efecto." };
+        for (int i = 0; i < 10; ++i) tipL(dx[i], dxL[i], tp2[i]);
+    }
     for (int i = 0; i < 3; ++i) densSpeedB.tips.add(T("Velocidad de reacción. FAST es más marcado, SLOW más natural."));
 
     // TUBE-5
@@ -200,7 +208,10 @@ OhRightVoxAudioProcessorEditor::OhRightVoxAudioProcessorEditor(OhRightVoxAudioPr
       hpfSlopeB(p, "hpfSlope", juce::StringArray { "12", "24", "48" }, col::teal, false, 11.0f),
       lpfSlopeB(p, "lpfSlope", juce::StringArray { "12", "24", "48" }, col::teal, false, 11.0f),
       eqTypeB(p, "eqMidType", juce::StringArray { "BELL", "LOW SHELF", "HIGH SHELF" }, col::teal, false, 10.0f),
-      densSpeedB(p, "densSpeed", juce::StringArray { "FAST", "MED", "SLOW" }, col::magenta, false, 10.0f)
+      densSpeedB(p, "densSpeed", juce::StringArray { "FAST", "MED", "SLOW" }, col::magenta, false, 10.0f),
+      sslRatioB(p, "sslRatio", juce::StringArray { "2", "4", "10" }, col::teal, false, 12.0f),
+      sslAtkB(p, "sslAtk", juce::StringArray { "0.1", "0.3", "1", "3", "10", "30" }, col::teal, false, 12.0f),
+      sslRelB(p, "sslRel", juce::StringArray { "0.1", "0.3", "0.6", "1.2", "AUTO" }, col::teal, false, 12.0f)
 {
     setLookAndFeel(&lnf);
 
@@ -215,6 +226,7 @@ OhRightVoxAudioProcessorEditor::OhRightVoxAudioProcessorEditor(OhRightVoxAudioPr
     hqAttach = std::make_unique<juce::AudioProcessorValueTreeState::ButtonAttachment>(audioProcessor.parameters, "hq", hqBtn);
     bypassAllAttach = std::make_unique<juce::AudioProcessorValueTreeState::ButtonAttachment>(audioProcessor.parameters, "bypass", bypassAll);
     setupPower(c76On, col::teal);
+    setupPower(sslOn, col::teal);
     setupPower(densOn, col::magenta);
     setupPower(vtOn, col::amber);
     setupPower(laOn, col::teal);
@@ -300,6 +312,7 @@ OhRightVoxAudioProcessorEditor::OhRightVoxAudioProcessorEditor(OhRightVoxAudioPr
     setupKnob(c76Rel, c76RelLabel, "Release", col::teal);
     setupKnob(laGain, laGainLabel, "GAIN", col::teal, true);
     setupKnob(laPeak, laPeakLabel, "PEAK REDUCTION", col::teal, true);
+    laGain.getProperties().set("silver", false); laPeak.getProperties().set("silver", false);
     setupKnob(delayTime, delayTimeLabel, "TIME", col::teal);
     setupKnob(sfxP2, sfxP2Label, "WIDTH", col::coral);
     setupKnob(sfxP3, sfxP3Label, "MOTION", col::coral);
@@ -356,6 +369,14 @@ OhRightVoxAudioProcessorEditor::OhRightVoxAudioProcessorEditor(OhRightVoxAudioPr
     addAndMakeVisible(densAmt);
     addAndMakeVisible(densSpeedB);
     setupKnob(densAmt, densAmtLabel, "DENSITY", col::magenta);
+    {
+        juce::String tipPending[10];
+        static const char* nm[10] = { "DEPTH", "UPWARD", "DOWNWARD", "THRESHOLD", "LOW GAIN", "MID GAIN", "HIGH GAIN", "LOW X-OVER", "HIGH X-OVER", "OUTPUT" };
+        static const char* tp[10] = { "Qué tan a fondo trabajan las 3 bandas (100 % = como antes).", "Cuánto sube lo suave. 0 = no levanta nada.", "Cuánto baja lo fuerte. 0 = no baja nada.",
+                                      "Mueve los dos umbrales: arriba comprime menos, abajo comprime más.", "Volumen de la banda de graves.", "Volumen de la banda de medios.", "Volumen de la banda de agudos.",
+                                      "Dónde se cortan graves y medios.", "Dónde se cortan medios y agudos.", "Volumen de salida del efecto." };
+        for (int i = 0; i < 10; ++i) { setupKnob(dx[i], dxL[i], nm[i], col::magenta); tipPending[i] = T(tp[i]); }
+    }
     setupKnob(delayHigh, delayHighLabel, "HIGH CUT", col::teal);
     setupKnob(reverbLow, reverbLowLabel, "LOW CUT", col::magenta);
     setupKnob(reverbHigh, reverbHighLabel, "HIGH CUT", col::magenta);
@@ -432,6 +453,24 @@ OhRightVoxAudioProcessorEditor::OhRightVoxAudioProcessorEditor(OhRightVoxAudioPr
         }
     }
 
+    setupKnob(sslThr, sslThrLabel, "THRESHOLD", col::teal);
+    setupKnob(sslMakeup, sslMakeupLabel, "MAKEUP", col::teal);
+    setupKnob(sslMix, sslMixLabel, "MIX", col::teal);
+    for (auto [l, t] : { std::pair<juce::Label*, const char*>{ &sslRatioLabel, "RATIO" }, { &sslAtkLabel, "ATTACK (ms)" }, { &sslRelLabel, "RELEASE (s)" } })
+    {
+        l->setText(t, juce::dontSendNotification); l->setJustificationType(juce::Justification::centred);
+        l->setFont(font(11.0f, true)); l->setColour(juce::Label::textColourId, col::dim); addAndMakeVisible(*l);
+    }
+    addAndMakeVisible(vuSSL); addAndMakeVisible(sslRatioB); addAndMakeVisible(sslAtkB); addAndMakeVisible(sslRelB);
+    sslOnA = std::make_unique<juce::AudioProcessorValueTreeState::ButtonAttachment>(audioProcessor.parameters, "sslOn", sslOn);
+    sslThrA = std::make_unique<juce::AudioProcessorValueTreeState::SliderAttachment>(audioProcessor.parameters, "sslThr", sslThr);
+    sslMakeupA = std::make_unique<juce::AudioProcessorValueTreeState::SliderAttachment>(audioProcessor.parameters, "sslMakeup", sslMakeup);
+    sslMixA = std::make_unique<juce::AudioProcessorValueTreeState::SliderAttachment>(audioProcessor.parameters, "sslMix", sslMix);
+    sslThr.setTooltip(T("Desde qué volumen empieza a comprimir. Más bajo = comprime más."));
+    sslMakeup.setTooltip(T("Recupera el volumen que bajó el compresor."));
+    sslMix.setTooltip(T("100 % = compresión normal. Menos = compresión paralela (queda más dinámica)."));
+    sslRatioB.tips.add(T("Suave: 2 a 1.")); sslRatioB.tips.add(T("Medio: 4 a 1, el clásico para voces.")); sslRatioB.tips.add(T("Fuerte: 10 a 1, casi limita."));
+    sslOn.setTooltip(T("Prende o apaga el compresor SSL."));
     ratioLabel.setText("RATIO", juce::dontSendNotification);
     ratioLabel.setJustificationType(juce::Justification::centred);
     ratioLabel.setFont(font(11.0f, true));
@@ -473,6 +512,10 @@ OhRightVoxAudioProcessorEditor::OhRightVoxAudioProcessorEditor(OhRightVoxAudioPr
     vtInAttach = att("vtIn", vtIn);
     delayDuckAttach = att("delayDuck", delayDuck);
     densAmtAttach = att("densAmt", densAmt);
+    {
+        static const char* ids[10] = { "densDepth", "densUp", "densDown", "densThr", "densLowG", "densMidG", "densHighG", "densXLo", "densXHi", "densOut" };
+        for (int i = 0; i < 10; ++i) dxA[i] = att(ids[i], dx[i]);
+    }
     vtLoCutFAttach = att("vtLoCutF", vtLoCutF);
     vtLoBoostFAttach = att("vtLoBoostF", vtLoBoostF);
     vtMidFAttach = att("vtMidF", vtMidF);
@@ -538,11 +581,18 @@ OhRightVoxAudioProcessorEditor::OhRightVoxAudioProcessorEditor(OhRightVoxAudioPr
     fmt(reverbPre, ms0, plain);
     for (auto* k : { &delayDuck, &densAmt, &reverbDuck })
         fmt(*k, [](double v) { return juce::String(juce::roundToInt(v)) + " %"; }, plain);
+    for (int i : { 0, 1, 2 }) fmt(dx[i], [](double v) { return juce::String(juce::roundToInt(v)) + " %"; }, plain);
+    for (int i : { 3, 4, 5, 6, 9 }) fmt(dx[i], [](double v) { return juce::String(v, 1) + " dB"; }, plain);
+    fmt(dx[7], [](double v) { return juce::String(juce::roundToInt(v)) + " Hz"; }, plain);
+    fmt(dx[8], [](double v) { return juce::String(v / 1000.0, 2) + " kHz"; }, plain);
     fmt(inGain, dB1, plain);
     fmt(output, dB1, plain);
     fmt(gateThr, [](double v) { return juce::String(juce::roundToInt(v)) + " dB"; }, plain);
     fmt(gateRel, ms0, plain);
     fmt(gateAtk, [](double v) { return juce::String(v, 1) + " ms"; }, plain);
+    fmt(sslThr, dB1, plain);
+    fmt(sslMakeup, dB1, plain);
+    fmt(sslMix, [](double v) { return juce::String(juce::roundToInt(v)) + " %"; }, plain);
     fmt(c76In, [](double v) { return juce::String(juce::roundToInt(v)) + " %"; }, plain);
     fmt(c76Out, dB1, plain);
     fmt(c76Atk, [](double v) { return juce::String(v, 2) + " ms"; }, plain);
@@ -585,7 +635,7 @@ OhRightVoxAudioProcessorEditor::OhRightVoxAudioProcessorEditor(OhRightVoxAudioPr
     eqExpand.onClick = [this] { eqBig = ! eqBig; resized(); repaint(); };
     selectEqNode(2);
 
-    for (auto* b : { &gateBypass, &vtOn, &densOn, &c76On, &laOn, &deessOn, &pultOn, &delayOn, &reverbOn, &delaySync, &sfxOn })
+    for (auto* b : { &sslOn, &gateBypass, &vtOn, &densOn, &c76On, &laOn, &deessOn, &pultOn, &delayOn, &reverbOn, &delaySync, &sfxOn })
         b->onClick = [this] { refreshModuleLook(); repaint(); };
 
     // barra de presets
@@ -705,9 +755,11 @@ OhRightVoxAudioProcessorEditor::OhRightVoxAudioProcessorEditor(OhRightVoxAudioPr
         autoPage = std::make_unique<orv::AutoMixPage>(audioProcessor);
         autoPage->onApplied = [this] { syncPresetBox(); refreshModuleLook(); selectEqNode(selectedNode); repaint(); };
         addAndMakeVisible(*autoPage);
-        tabs.names = { "AUTO MIX", "GATE", "EQ", "DE-ESSER", "FET-76", "TUBE-1A", "DENSITY", "TUBE-5", "OPTO-2A", "SFX", "DELAY", "REVERB" };
-        tabs.isOn = [this](int i) {
+        tabs.names = { "AUTO MIX", "GATE", "EQ", "SSL COMP", "DE-ESSER", "FET-76", "TUBE-1A", "DENSITY", "TUBE-5", "OPTO-2A", "SFX", "DELAY", "REVERB" };
+        tabs.isOn = [this](int d) {
+            const int i = kTabOrder[juce::jlimit(0, 12, d)];
             switch (i) {
+                case 12: return sslOn.getToggleState();
                 case 0: return ! barBypassed();
                 case 1: return ! gateBypass.getToggleState();
                 case 2: return true;
@@ -722,7 +774,7 @@ OhRightVoxAudioProcessorEditor::OhRightVoxAudioProcessorEditor(OhRightVoxAudioPr
                 default: return reverbOn.getToggleState();
             }
         };
-        tabs.onSelect = [this](int i) { setTab(i); };
+        tabs.onSelect = [this](int d) { setTab(kTabOrder[juce::jlimit(0, 12, d)]); };
         addAndMakeVisible(tabs);
     }
     setSize(1788, 800);
@@ -997,6 +1049,8 @@ void OhRightVoxAudioProcessorEditor::refreshModuleLook()
                                    &vtHfQ, &vtHfQLabel, &vtHiCut, &vtHiCutLabel, &vtIn, &vtInLabel,
                                    &vtLoCutF, &vtLoBoostF, &vtMidF, &vtHiBoostF, &vtHiCutF });
     apply(densOn.getToggleState(), { &densAmt, &densAmtLabel, &densSpeedB });
+    for (int i = 0; i < 10; ++i) apply(densOn.getToggleState(), { &dx[i], &dxL[i] });
+    apply(sslOn.getToggleState(), { &vuSSL, &sslThr, &sslThrLabel, &sslMakeup, &sslMakeupLabel, &sslMix, &sslMixLabel, &sslRatioB, &sslAtkB, &sslRelB, &sslRatioLabel, &sslAtkLabel, &sslRelLabel });
     apply(c76On.getToggleState(), { &vu1176, &c76In, &c76InLabel, &c76Out, &c76OutLabel, &c76Atk, &c76AtkLabel, &c76Rel, &c76RelLabel, &ratioButtons });
     {
         const bool sync = delaySync.getToggleState();   // en SYNC la perilla elige la nota; si no, milisegundos
@@ -1064,6 +1118,9 @@ void OhRightVoxAudioProcessorEditor::timerCallback()
     }
     const float g76 = audioProcessor.gr1176.exchange(0.0f);
     const float gLA = audioProcessor.grLA2A.exchange(0.0f);
+    const float gSS = audioProcessor.grSSL.exchange(0.0f);
+    grSSLShown = gSS > grSSLShown ? gSS : juce::jmax(gSS, grSSLShown - 0.8f);
+    vuSSL.setGr(grSSLShown);
     gr76Shown = g76 > gr76Shown ? g76 : juce::jmax(g76, gr76Shown - 1.0f);
     grLAShown = gLA > grLAShown ? gLA : juce::jmax(gLA, grLAShown - 0.5f);
 
@@ -1090,8 +1147,9 @@ void OhRightVoxAudioProcessorEditor::timerCallback()
 }
 
 
-static const char* const kTabTitle[12] = { "", "NOISE GATE", "PARAMETRIC EQ", "DE-ESSER", "FET-76", "TUBE-1A EQ", "DENSITY", "TUBE-5 EQ", "OPTO-2A", "SFX", "DELAY", "REVERB" };
-static const char* const kTabInfo[12] = {
+static const int kTabOrderDummy = 0;
+static const char* const kTabTitle[13] = { "", "NOISE GATE", "PARAMETRIC EQ", "DE-ESSER", "FET-76", "TUBE-1A EQ", "DENSITY", "TUBE-5 EQ", "OPTO-2A", "SFX", "DELAY", "REVERB", "SSL COMP" };
+static const char* const kTabInfo[13] = {
     "",
     "Corta el ruido de fondo y las respiraciones cuando no estás cantando. Si te come el final de las palabras, bajá THRESHOLD; si todavía se escucha ruido, subilo.",
     "Clic en un lugar vacío = punto nuevo (hasta 8).\nDoble clic en un punto = lo borra.\nRueda del mouse = ancho (Q).\nLos rombos de las puntas son LOW CUT y HIGH CUT (12, 24 o 48 dB por octava).\nClic derecho en un punto = escuchar solo esa zona.",
@@ -1103,7 +1161,8 @@ static const char* const kTabInfo[12] = {
     "Compresor suave y musical. PEAK REDUCTION decide cuánto comprime y GAIN recupera volumen. No lo pases de 2–4 dB de reducción.",
     "Doubler, chorus y otras capas para ensanchar la voz. Subí el MIX de cada capa de a poco.",
     "Eco filtrado: LOW CUT y HIGH CUT lo dejan detrás de la voz y DUCK lo baja mientras cantás.",
-    "Espacio. Elegí el tipo, ajustá SIZE y DECAY y subí el MIX. Filtrada y con DUCK queda limpia detrás de la voz." };
+    "Espacio. Elegí el tipo, ajustá SIZE y DECAY y subí el MIX. Filtrada y con DUCK queda limpia detrás de la voz.",
+    "Compresor de canal tipo SSL: pega y controla la voz con un golpe rápido. Probá 4:1, ATTACK 1 o 3 y RELEASE AUTO, y bajá THRESHOLD hasta ver 2–4 dB de reducción." };
 
 void OhRightVoxAudioProcessorEditor::paint(juce::Graphics& g)
 {
@@ -1136,146 +1195,98 @@ void OhRightVoxAudioProcessorEditor::paint(juce::Graphics& g)
     g.setColour(col::dim); g.setFont(font(10.5f, false).withExtraKerningFactor(0.3f));
     g.drawText("IN", 8 + 14, 100 + 12, 60, 16, juce::Justification::centredLeft);
     g.drawText("OUT", getWidth() - 8 - 104 + 14, 100 + 12, 60, 16, juce::Justification::centredLeft);
-    // tarjeta de ayuda de la pestaña
-    if (curTab > 0 && ! infoCard.isEmpty())
-    {
-        g.setColour(juce::Colour(0xff0e0e11)); g.fillRoundedRectangle(infoCard.toFloat(), 3.0f);
-        g.setColour(juce::Colour(0xff25252b)); g.drawRoundedRectangle(infoCard.toFloat().reduced(0.5f), 3.0f, 1.0f);
-        g.setColour(juce::Colour(0xff9061ff)); g.fillRect(infoCard.getX() + 18, infoCard.getY() + 22, 22, 2);
-        g.setColour(juce::Colour(0xfff0f0f5)); g.setFont(font(13.0f, true).withExtraKerningFactor(0.2f));
-        g.drawText(juce::String(kTabTitle[curTab]), infoCard.getX() + 18, infoCard.getY() + 30, infoCard.getWidth() - 36, 22, juce::Justification::centredLeft);
-        g.setColour(juce::Colour(0xffa4a4b0)); g.setFont(font(12.5f, false));
-        g.drawFittedText(juce::String::fromUTF8(kTabInfo[curTab]), infoCard.getX() + 18, infoCard.getY() + 62, infoCard.getWidth() - 36, infoCard.getHeight() - 80, juce::Justification::topLeft, 14);
-    }
 }
 
 void OhRightVoxAudioProcessorEditor::paintCanvas(juce::Graphics& g)
 {
-    auto panel = [&](juce::Rectangle<int> ri, bool) {
-        const auto r = ri.toFloat();
-        g.setGradientFill(juce::ColourGradient(juce::Colour(0xff141417), 0.0f, r.getY(), juce::Colour(0xff0e0e11), 0.0f, r.getBottom(), false));
-        g.fillRoundedRectangle(r, 3.0f);
-        g.setColour(juce::Colour(0xff26262d));
-        g.drawRoundedRectangle(r.reduced(0.5f), 3.0f, 1.0f);
-    };
-    for (auto* r : { &gateRect, &eqRect, &deessRect, &fetRect, &densRect, &delayRect, &reverbRect, &sfxRect, &optoRect, &pultRect, &vtRect })
-        panel(*r, false);
-    {   // módulo prendido: línea violeta fina arriba
-        const juce::Colour vio(0xff9061ff);
-        auto glow = [&](juce::Rectangle<int> ri, bool on) {
-            if (! on || barBypassed()) return;
-            g.setColour(vio.withAlpha(0.9f));
-            g.fillRect(ri.getX() + 1, ri.getY(), ri.getWidth() - 2, 2);
-        };
-        glow(gateRect, ! gateBypass.getToggleState());
-        glow(deessRect, deessOn.getToggleState());
-        glow(fetRect, c76On.getToggleState());
-        glow(pultRect, pultOn.getToggleState());
-        glow(densRect, densOn.getToggleState());
-        glow(vtRect, vtOn.getToggleState());
-        glow(optoRect, laOn.getToggleState());
-        glow(sfxRect, sfxOn.getToggleState());
-        glow(delayRect, delayOn.getToggleState());
-        glow(reverbRect, reverbOn.getToggleState());
+    const auto m = tabModuleRect(curTab);
+    if (m.isEmpty()) return;
+    const juce::Colour vio(0xff9061ff);
+    const auto r = m.toFloat();
+    g.setGradientFill(juce::ColourGradient(juce::Colour(0xff141417), 0.0f, r.getY(), juce::Colour(0xff0e0e11), 0.0f, r.getBottom(), false));
+    g.fillRoundedRectangle(r, 3.0f);
+    g.setColour(juce::Colour(0xff26262d));
+    g.drawRoundedRectangle(r.reduced(0.5f), 3.0f, 1.0f);
+
+    bool on = true, hasBtn = true;
+    switch (curTab)
+    {
+        case 1: on = ! gateBypass.getToggleState(); hasBtn = false; break;
+        case 2: on = true; hasBtn = false; break;
+        case 3: on = deessOn.getToggleState(); break;
+        case 4: on = c76On.getToggleState(); break;
+        case 12: on = sslOn.getToggleState(); break;
+        case 5: on = pultOn.getToggleState(); break;
+        case 6: on = densOn.getToggleState(); break;
+        case 7: on = vtOn.getToggleState(); break;
+        case 8: on = laOn.getToggleState(); break;
+        case 9: on = sfxOn.getToggleState(); break;
+        case 10: on = delayOn.getToggleState(); break;
+        case 11: on = reverbOn.getToggleState(); break;
+        default: break;
     }
-    {   // TUBE-1A: separadores de sección
-        const auto r = pultRect.toFloat();
+    if (on && ! barBypassed())
+    {
+        g.setColour(vio.withAlpha(0.9f));
+        g.fillRect(m.getX() + 1, m.getY(), m.getWidth() - 2, 2);
+    }
+    // título (a la derecha del botón de encendido si lo hay) + subtítulo
+    static const char* const sub[13] = { "", "", "", "", "COMPRESSOR", "", "MULTIBAND", "VACUUM TUBE EQ", "COMPRESSOR", "", "", "", "CHANNEL COMPRESSOR" };
+    g.setColour(on ? col::text : col::off);
+    g.setFont(font(18.0f, false).withExtraKerningFactor(0.16f));
+    const int tx = m.getX() + (hasBtn ? 54 : 24);
+    g.drawText(juce::String(kTabTitle[curTab]), tx, m.getY() + 8, 320, 30, juce::Justification::centredLeft);
+    if (sub[curTab][0] != 0)
+    {
+        g.setColour(col::dim); g.setFont(font(10.0f, true).withExtraKerningFactor(0.2f));
+        g.drawText(sub[curTab], tx, m.getY() + 36, 320, 14, juce::Justification::centredLeft);
+    }
+    // línea de ayuda abajo
+    g.setColour(col::dim.withAlpha(0.85f)); g.setFont(font(12.0f, false));
+    juce::String help = juce::String::fromUTF8(kTabInfo[curTab]).replace("\n", juce::String::fromUTF8("   \xc2\xb7   "));
+    g.drawFittedText(help, m.getX() + 24, m.getBottom() - 32, m.getWidth() - 48, 24, juce::Justification::centredLeft, 1);
+
+    if (curTab == 5)   // TUBE-1A: separadores verticales
+    {
         g.setColour(juce::Colour(0xff2a2a31));
         for (int i = 1; i < 3; ++i)
-            g.drawHorizontalLine(pultSecY[i] - 3, r.getX() + 10.0f, r.getRight() - 10.0f);
+            g.drawVerticalLine(pultSecY[i] - 1, (float) m.getY() + 230.0f, (float) m.getBottom() - 44.0f);
     }
-
-    // títulos: los módulos con botón de encendido usan el espacio a la derecha del botón
-    auto titleC = [&](juce::Rectangle<int> ri, const juce::String& t, juce::Colour c) {
-        g.setColour(c); g.setFont(font(15.0f, false).withExtraKerningFactor(0.14f));
-        g.drawText(t, ri.getX(), ri.getY() + 6, ri.getWidth(), 26, juce::Justification::centred);
-    };
-    auto titleP = [&](juce::Rectangle<int> ri, const juce::String& t, const juce::String& sub, juce::Colour c, juce::Colour subC) {
-        g.setColour(c); g.setFont(font(sub.isEmpty() ? 14.0f : 13.0f, false).withExtraKerningFactor(0.14f));
-        g.drawText(t, ri.getX() + 38, ri.getY() + (sub.isEmpty() ? 9 : 5), ri.getWidth() - 44, 20, juce::Justification::centred);
-        if (sub.isNotEmpty())
-        {
-            g.setColour(subC); g.setFont(font(9.0f, true));
-            g.drawText(sub, ri.getX() + 38, ri.getY() + 23, ri.getWidth() - 44, 12, juce::Justification::centred);
-        }
-    };
-    const auto subCol = col::dim;
-    g.setColour(col::text);
-    g.setFont(font(15.0f, false).withExtraKerningFactor(0.14f));
-    g.drawText("NOISE GATE", gateRect.getX() + 14, gateRect.getY() + 6, 150, 26, juce::Justification::centredLeft);
-    g.setColour(col::text);
-    g.setFont(font(15.0f, false).withExtraKerningFactor(0.14f));
-    g.drawText("PARAMETRIC EQ", eqRect.getX() + 14, eqRect.getY() + 6, 150, 26, juce::Justification::centredLeft);
-    titleP(fetRect, "FET-76", "COMPRESSOR", c76On.getToggleState() ? col::text : col::off, subCol);
-    titleP(vtRect, "TUBE-5 EQ", "VACUUM TUBE EQ", vtOn.getToggleState() ? col::text : col::off, subCol);
-    {   // DENSITY: lo que hace cada banda ahora mismo
-        const bool on = densOn.getToggleState();
-        const auto m = densRect;
-        const float top0 = (float) m.getY() + 262.0f, hBar = 150.0f;
-        const float mid = top0 + hBar * 0.5f;
-        g.setFont(font(9.0f, true));
+    if (curTab == 6)   // DENSITY: lo que hace cada banda ahora mismo
+    {
+        const auto b = densBars.translated(m.getX(), m.getY()).toFloat();
+        const float top0 = b.getY() + 20.0f, hBar = b.getHeight() - 24.0f, mid = top0 + hBar * 0.5f;
+        const float bw = juce::jmin(110.0f, b.getWidth() / 5.0f), gap = bw * 0.5f;
+        const float x0 = b.getCentreX() - (3.0f * bw + 2.0f * gap) * 0.5f;
         static const char* names[3] = { "LOW", "MID", "HIGH" };
+        g.setFont(font(12.0f, true).withExtraKerningFactor(0.2f));
         for (int k = 0; k < 3; ++k)
         {
-            const float bx = (float) m.getX() + 14.0f + (float) k * 30.0f;
+            const float bx = x0 + (float) k * (bw + gap);
             g.setColour(juce::Colour(0xff0d1014));
-            g.fillRoundedRectangle(bx, top0, 22.0f, hBar, 4.0f);
+            g.fillRoundedRectangle(bx, top0, bw, hBar, 5.0f);
             g.setColour(col::dim.withAlpha(0.5f));
-            g.drawHorizontalLine((int) mid, bx, bx + 22.0f);
+            g.drawHorizontalLine((int) mid, bx, bx + bw);
             const float db = on ? juce::jlimit(-18.0f, 18.0f, audioProcessor.densAct[k].load()) : 0.0f;
             const float len = std::abs(db) / 18.0f * (hBar * 0.5f - 2.0f);
             g.setColour((db >= 0.0f ? col::magenta : col::teal).withAlpha(on ? 0.95f : 0.3f));
-            if (db >= 0.0f) g.fillRoundedRectangle(bx + 2.0f, mid - len, 18.0f, juce::jmax(1.0f, len), 2.0f);
-            else            g.fillRoundedRectangle(bx + 2.0f, mid, 18.0f, juce::jmax(1.0f, len), 2.0f);
-            g.setColour(col::dim);
-            g.drawText(names[k], (int) bx - 4, (int) (top0 + hBar + 2.0f), 30, 12, juce::Justification::centred);
+            if (db >= 0.0f) g.fillRoundedRectangle(bx + 3.0f, mid - len, bw - 6.0f, juce::jmax(1.0f, len), 3.0f);
+            else            g.fillRoundedRectangle(bx + 3.0f, mid, bw - 6.0f, juce::jmax(1.0f, len), 3.0f);
         }
-        g.setColour(col::dim.withAlpha(0.8f));
-        g.setFont(font(9.5f, false));
-        g.drawFittedText(juce::String::fromUTF8("Arriba: sube lo suave.\nAbajo: baja lo fuerte.\nM\xc3\xa1s DENSITY = voz m\xc3\xa1s pareja y presente."),
-                         m.getX() + 8, m.getBottom() - 112, m.getWidth() - 16, 54, juce::Justification::topLeft, 4);
-        g.setColour(col::dim);
-        g.setFont(font(9.0f, true));
-        g.drawText("SPEED", m.getX(), m.getBottom() - 164, m.getWidth(), 12, juce::Justification::centred);
-    }
-    titleP(densRect, "DENSITY", "MULTIBAND", densOn.getToggleState() ? col::text : col::off, subCol);
-    titleP(optoRect, "OPTO-2A", "COMPRESSOR", laOn.getToggleState() ? col::text : col::off, subCol);
-    titleP(deessRect, "DE-ESSER", "", deessOn.getToggleState() ? col::text : col::off, subCol);
-    titleP(pultRect, "TUBE-1A EQ", "", pultOn.getToggleState() ? col::text : col::off, subCol);
-    titleP(sfxRect, "SFX", "", sfxOn.getToggleState() ? col::text : col::off, subCol);
-
-    // Delay y Reverb: solo el título
-    for (auto [r, name] : { std::pair<juce::Rectangle<int>, const char*>{ delayRect, "DELAY" }, std::pair<juce::Rectangle<int>, const char*>{ reverbRect, "REVERB" } })
-    {
-        g.setColour(col::text);
-        g.setFont(font(14.0f, false).withExtraKerningFactor(0.14f));
-        g.drawText(name, r.getX(), r.getY() + 6, r.getWidth(), 24, juce::Justification::centred);
+        g.setColour(col::dim); g.setFont(font(11.0f, true).withExtraKerningFactor(0.2f));
+        g.drawText("SPEED", m.getRight() - 24 - 560, m.getY() + 64 + 6, 560, 14, juce::Justification::centred);
     }
 }
 
 void OhRightVoxAudioProcessorEditor::resized()
 {
-    const int margin = 8, gap = 4, top = 58, h = 606;
-    const int ex = 0;
-    const int widths[10] = { 104, 440, 168, 176, 112, 176, 160, 136, 184, 80 };
-    int xs[10]; int x = margin;
-    for (int i = 0; i < 10; ++i) { xs[i] = x; x += widths[i] + gap; }
-
-    inputRect = { xs[0], top, widths[0], h };
-    const int gateH = 130;
-    gateRect = { xs[1], top, widths[1], gateH };
-    deessRect = { xs[1], top + h - gateH, widths[1], gateH };
-    eqRect = { xs[1], top + gateH + 4, widths[1], h - 2 * gateH - 8 };
-    fetRect = { xs[2], top, widths[2], h };
-    pultRect = { xs[3], top, widths[3], h };
-    densRect = { xs[4], top, widths[4], h };
-    vtRect = { xs[5], top, widths[5], h };
-    optoRect = { xs[6], top, widths[6], h };
-    sfxRect = { xs[7], top, widths[7], h };
-    const int dH = (h - 6) / 2;
-    delayRect = { xs[8], top, widths[8], dH };
-    reverbRect = { xs[8], top + dH + 6, widths[8], h - dH - 6 };
-    outputRect = { xs[9], top, widths[9], h };
+    contentArea = { 120, 100, getWidth() - 240, 692 };
+    const int cw = contentArea.getWidth(), ch = contentArea.getHeight();
+    // cada módulo ocupa TODA la pestaña; los que no están a la vista se estacionan fuera de pantalla
+    auto at = [&](int t) { return juce::Rectangle<int>(curTab == t ? 0 : -20000, 0, cw, ch); };
+    gateRect = at(1); eqRect = at(2); deessRect = at(3); fetRect = at(4); pultRect = at(5); densRect = at(6);
+    vtRect = at(7); sslRect = at(12); optoRect = at(8); sfxRect = at(9); delayRect = at(10); reverbRect = at(11);
+    inputRect = {}; outputRect = {};
 
     scaleBox.setBounds(168, 10, 120, 32);
     licenseButton.setBounds(296, 10, 150, 32);
@@ -1307,230 +1318,233 @@ void OhRightVoxAudioProcessorEditor::resized()
         output.setBounds(sbR.getX() + 4, sbR.getY() + 400 + sx, sbR.getWidth() - 8, 196);
     }
     tabs.setBounds(0, 52, getWidth(), 42);
-    contentArea = { 120, 100, getWidth() - 240, 692 };
 
-    // NOISE GATE
-    gateBypass.setBounds(gateRect.getRight() - 84, gateRect.getY() + 8, 74, 24);
-    gateGraph.setBounds(gateRect.getX() + 10, gateRect.getY() + 40, 150, 82);
+    const int PAD = 24, TOP = 64, BOT = 34;
+    // filas de perillas repartidas parejo (cada celda: etiqueta arriba, perilla abajo)
+    auto knobs = [&](juce::Rectangle<int> area, std::initializer_list<std::pair<juce::Label*, juce::Slider*>> items, int maxCell = 230)
     {
-        juce::Slider* ks[3] = { &gateThr, &gateRel, &gateAtk };
-        juce::Label* ls[3] = { &gateThrLabel, &gateRelLabel, &gateAtkLabel };
-        for (int k = 0; k < 3; ++k)
+        const int n = (int) items.size();
+        const int cell = juce::jmin(maxCell, area.getWidth() / juce::jmax(1, n));
+        int x = area.getX() + (area.getWidth() - cell * n) / 2;
+        for (auto& it : items)
         {
-            const int kx = gateRect.getX() + 170 + k * 90;
-            ls[k]->setBounds(kx, gateRect.getY() + 42, 90, 14);
-            ks[k]->setBounds(kx, gateRect.getY() + 56, 90, 66);
+            it.first->setBounds(x, area.getY(), cell, 16);
+            it.second->setBounds(x + 4, area.getY() + 18, cell - 8, area.getHeight() - 18);
+            x += cell;
         }
+    };
+    auto body = [&](juce::Rectangle<int> m) { return juce::Rectangle<int>(m.getX() + PAD, m.getY() + TOP, m.getWidth() - 2 * PAD, m.getHeight() - TOP - BOT); };
+    auto centred = [](juce::Rectangle<int> a, int maxH) { return a.withSizeKeepingCentre(a.getWidth(), juce::jmin(maxH, a.getHeight())); };
+
+    // NOISE GATE: gráfico grande + 3 perillas
+    {
+        const auto m = gateRect;
+        gateBypass.setBounds(m.getRight() - 98, m.getY() + 12, 74, 24);
+        auto bd = body(m);
+        gateGraph.setBounds(bd.removeFromLeft(bd.getWidth() * 56 / 100));
+        bd.removeFromLeft(PAD);
+        knobs(centred(bd, 330), { { &gateThrLabel, &gateThr }, { &gateRelLabel, &gateRel }, { &gateAtkLabel, &gateAtk } }, 210);
     }
 
-    // PARAMETRIC EQ
-    const int eqGraphH = eqRect.getHeight() - 34 - 166;
-    if (eqBig)   // visor grande: tapa toda la zona de trabajo (doble clic en un lugar vacío para volver)
+    // PARAMETRIC EQ: gráfico a todo lo ancho + perillas del punto elegido
     {
-        eqGraph.setBounds(margin, top, getWidth() - 2 * margin, h);
-        eqGraph.toFront(false);
-    }
-    else eqGraph.setBounds(eqRect.getX() + 12, eqRect.getY() + 34, eqRect.getWidth() - 24, eqGraphH);
-    eqExpand.setButtonText(eqBig ? "[ - ]" : "[ + ]");
-    eqExpand.setBounds(eqGraph.getRight() - 44, eqGraph.getY() + 4, 40, 20);
-    eqExpand.toFront(false);
-    eqColor.setBounds(eqRect.getRight() - 84, eqRect.getY() + 8, 74, 24);
-    hpfSlopeB.setBounds(eqRect.getX() + 156, eqRect.getY() + 8, 90, 24);
-    lpfSlopeB.setBounds(eqRect.getX() + 156, eqRect.getY() + 8, 90, 24);
-    eqTypeB.setBounds(eqRect.getX() + 156, eqRect.getY() + 8, 196, 24);
-    {
-        juce::Slider* ks[3] = { &eqFreq, &eqGain, &eqQ };
-        juce::Label* ls[3] = { &eqFreqLabel, &eqGainLabel, &eqQLabel };
-        const int kw = (eqRect.getWidth() - 24) / 3;
-        for (int k = 0; k < 3; ++k)
-        {
-            ls[k]->setBounds(eqRect.getX() + 12 + k * kw, eqRect.getY() + 34 + eqGraphH + 6, kw, 16);
-            ks[k]->setBounds(eqRect.getX() + 12 + k * kw, eqRect.getY() + 34 + eqGraphH + 22, kw, 138);
-        }
+        const auto m = eqRect;
+        eqExpand.setBounds(0, 0, 0, 0);
+        eqColor.setBounds(m.getRight() - 98, m.getY() + 12, 74, 24);
+        hpfSlopeB.setBounds(m.getX() + 300, m.getY() + 12, 110, 28);
+        lpfSlopeB.setBounds(m.getX() + 300, m.getY() + 12, 110, 28);
+        eqTypeB.setBounds(m.getX() + 300, m.getY() + 12, 260, 28);
+        auto bd = body(m);
+        const auto kn = bd.removeFromBottom(205);
+        bd.removeFromBottom(10);
+        eqGraph.setBounds(bd);
+        knobs(kn, { { &eqFreqLabel, &eqFreq }, { &eqGainLabel, &eqGain }, { &eqQLabel, &eqQ } }, 280);
     }
 
-    // DE-ESSER (horizontal, igual que el gate)
+    // DE-ESSER: gráfico grande + AMOUNT / FREQ
     {
         const auto m = deessRect;
-        deessOn.setBounds(m.getX() + 6, m.getY() + 7, 28, 28);
-        deessSolo.setBounds(m.getRight() - 84, m.getY() + 8, 74, 24);
-        deessWide.setBounds(m.getRight() - 162, m.getY() + 8, 74, 24);
-        deessGraph.setBounds(m.getX() + 10, m.getY() + 40, 150, 82);
-        juce::Slider* ks[2] = { &deessAmount, &deessFreq };
-        juce::Label* ls[2] = { &deessAmountLabel, &deessFreqLabel };
-        for (int k = 0; k < 2; ++k)
-        {
-            const int kx = m.getX() + 190 + k * 120;
-            ls[k]->setBounds(kx, m.getY() + 42, 110, 14);
-            ks[k]->setBounds(kx, m.getY() + 56, 110, 66);
-        }
+        deessOn.setBounds(m.getX() + 14, m.getY() + 10, 28, 28);
+        deessSolo.setBounds(m.getRight() - 98, m.getY() + 12, 74, 24);
+        deessWide.setBounds(m.getRight() - 182, m.getY() + 12, 74, 24);
+        auto bd = body(m);
+        deessGraph.setBounds(bd.removeFromLeft(bd.getWidth() * 56 / 100));
+        bd.removeFromLeft(PAD);
+        knobs(centred(bd, 330), { { &deessAmountLabel, &deessAmount }, { &deessFreqLabel, &deessFreq } }, 250);
     }
 
-    // FET-76
+    // SSL COMP: medidor grande + 3 perillas + botones RATIO / ATTACK / RELEASE
+    {
+        const auto m = sslRect;
+        sslOn.setBounds(m.getX() + 14, m.getY() + 10, 28, 28);
+        auto bd = body(m);
+        vuSSL.setBounds(bd.removeFromLeft(bd.getWidth() * 36 / 100));
+        bd.removeFromLeft(PAD * 2);
+        knobs(bd.removeFromTop(bd.getHeight() * 50 / 100), { { &sslThrLabel, &sslThr }, { &sslMakeupLabel, &sslMakeup }, { &sslMixLabel, &sslMix } }, 230);
+        bd.removeFromTop(14);
+        const int rowH = (bd.getHeight() - 20) / 3;
+        auto row = [&](juce::Label& l, juce::Component& b, int w) {
+            l.setBounds(bd.getX(), bd.getY(), bd.getWidth(), 16);
+            b.setBounds(bd.getX() + (bd.getWidth() - w) / 2, bd.getY() + 20, w, juce::jmin(52, rowH - 24));
+            bd.removeFromTop(rowH);
+        };
+        row(sslRatioLabel, sslRatioB, juce::jmin(bd.getWidth(), 420));
+        row(sslAtkLabel, sslAtkB, juce::jmin(bd.getWidth(), 600));
+        row(sslRelLabel, sslRelB, juce::jmin(bd.getWidth(), 600));
+    }
+
+    // FET-76: medidor grande + 4 perillas + ratio
     {
         const auto m = fetRect;
-        c76On.setBounds(m.getX() + 8, m.getY() + 7, 28, 28);
-        vu1176.setBounds(m.getX() + 10, m.getY() + 42, m.getWidth() - 20, 170);
-        const int kw = (m.getWidth() - 12) / 2;
-        juce::Slider* ks[4] = { &c76In, &c76Out, &c76Atk, &c76Rel };
-        juce::Label* ls[4] = { &c76InLabel, &c76OutLabel, &c76AtkLabel, &c76RelLabel };
-        for (int k = 0; k < 4; ++k)
-        {
-            const int kx = m.getX() + 6 + (k % 2) * kw;
-            const int ky = m.getY() + 222 + (k / 2) * (150 + ex / 2);
-            ls[k]->setBounds(kx, ky, kw, 14);
-            ks[k]->setBounds(kx, ky + 14, kw, 130 + ex / 2);
-        }
-        ratioLabel.setBounds(m.getX() + 10, m.getY() + 526 + ex, m.getWidth() - 20, 14);
-        ratioButtons.setBounds(m.getX() + 10, m.getY() + 542 + ex, m.getWidth() - 20, 44);
+        c76On.setBounds(m.getX() + 14, m.getY() + 10, 28, 28);
+        auto bd = body(m);
+        vu1176.setBounds(bd.removeFromLeft(bd.getWidth() * 36 / 100));
+        bd.removeFromLeft(PAD * 2);
+        knobs(bd.removeFromTop(bd.getHeight() * 58 / 100), { { &c76InLabel, &c76In }, { &c76OutLabel, &c76Out }, { &c76AtkLabel, &c76Atk }, { &c76RelLabel, &c76Rel } }, 230);
+        bd.removeFromTop(14);
+        ratioLabel.setBounds(bd.getX(), bd.getY(), bd.getWidth(), 16);
+        ratioButtons.setBounds(bd.getX(), bd.getY() + 22, bd.getWidth(), juce::jmin(70, bd.getHeight() - 22));
     }
 
-    // TUBE-5 EQ: perillas de pasos (frecuencia) + perillas de cantidad
+    // TUBE-5 EQ: una columna por banda (frecuencia arriba, cantidad abajo) + HF Q e INPUT
     {
         const auto m = vtRect;
-        vtOn.setBounds(m.getX() + 8, m.getY() + 7, 28, 28);
+        vtOn.setBounds(m.getX() + 14, m.getY() + 10, 28, 28);
+        const auto bd = body(m);
+        const int cell = bd.getWidth() / 7, half = bd.getHeight() / 2;
         juce::Slider* fs[5] = { &vtLoCutF, &vtLoBoostF, &vtMidF, &vtHiBoostF, &vtHiCutF };
         juce::Slider* ks[5] = { &vtLoCut, &vtLoBoost, &vtMid, &vtHiBoost, &vtHiCut };
         juce::Label* ls[5] = { &vtLoCutLabel, &vtLoBoostLabel, &vtMidLabel, &vtHiBoostLabel, &vtHiCutLabel };
-        const int rows = 6;
-        const int rowH = (m.getHeight() - 44) / rows;
-        const int kw = (m.getWidth() - 12) / 2;
         for (int i = 0; i < 5; ++i)
         {
-            const int y = m.getY() + 42 + i * rowH;
-            ls[i]->setBounds(m.getX() + 6, y, m.getWidth() - 12, 14);
-            fs[i]->setBounds(m.getX() + 6, y + 14, kw, rowH - 16);
-            ks[i]->setBounds(m.getX() + 6 + kw, y + 14, kw, rowH - 16);
+            const int x = bd.getX() + i * cell;
+            ls[i]->setBounds(x, bd.getY(), cell, 16);
+            fs[i]->setBounds(x + 4, bd.getY() + 18, cell - 8, half - 22);
+            ks[i]->setBounds(x + 4, bd.getY() + half, cell - 8, half - 4);
         }
-        {   // última fila: HF Q (ancho del high boost) e INPUT LEVEL (calor de la válvula)
-            const int y = m.getY() + 42 + 5 * rowH;
-            vtHfQLabel.setBounds(m.getX() + 6, y, kw, 14);
-            vtHfQ.setBounds(m.getX() + 6, y + 14, kw, rowH - 16);
-            vtInLabel.setBounds(m.getX() + 6 + kw, y, kw, 14);
-            vtIn.setBounds(m.getX() + 6 + kw, y + 14, kw, rowH - 16);
-        }
+        vtHfQLabel.setBounds(bd.getX() + 5 * cell, bd.getY(), cell, 16);
+        vtHfQ.setBounds(bd.getX() + 5 * cell + 4, bd.getY() + 18, cell - 8, half - 22);
+        vtInLabel.setBounds(bd.getX() + 6 * cell, bd.getY(), cell, 16);
+        vtIn.setBounds(bd.getX() + 6 * cell + 4, bd.getY() + 18, cell - 8, half - 22);
     }
 
-    // DENSITY: una perilla grande, 3 barras en vivo (se dibujan en paint) y SPEED
+    // DENSITY (tipo OTT): perilla grande + barras en vivo con ganancia por banda + panel de controles
     {
         const auto m = densRect;
-        densOn.setBounds(m.getX() + 8, m.getY() + 7, 28, 28);
-        densAmtLabel.setBounds(m.getX() + 6, m.getY() + 44, m.getWidth() - 12, 14);
-        densAmt.setBounds(m.getX() + 4, m.getY() + 58, m.getWidth() - 8, 190);
-        densSpeedB.setBounds(m.getX() + 8, m.getBottom() - 150, m.getWidth() - 16, 28);
+        densOn.setBounds(m.getX() + 14, m.getY() + 10, 28, 28);
+        auto bd = body(m);
+        auto left = bd.removeFromLeft(310);
+        densAmtLabel.setBounds(left.getX(), left.getY(), left.getWidth(), 16);
+        densAmt.setBounds(left.getX(), left.getY() + 18, left.getWidth(), left.getHeight() - 18);
+        auto right = bd.removeFromRight(560);
+        bd.removeFromRight(PAD);
+        bd.removeFromLeft(PAD);
+        // panel derecho: SPEED arriba, 2 filas de 4 perillas
+        densSpeedB.setBounds(right.getX() + (right.getWidth() - 360) / 2, right.getY() + 22, 360, 40);
+        right.removeFromTop(78);
+        const int rowH = right.getHeight() / 2;
+        knobs(right.removeFromTop(rowH - 16), { { &dxL[0], &dx[0] }, { &dxL[1], &dx[1] }, { &dxL[2], &dx[2] }, { &dxL[3], &dx[3] } }, 140);
+        right.removeFromTop(16);
+        knobs(right, { { &dxL[7], &dx[7] }, { &dxL[8], &dx[8] }, { &dxL[9], &dx[9] } }, 140);
+        // centro: barras + una perilla de ganancia por banda debajo
+        const int kh = 150;
+        densBars = bd.withTrimmedBottom(kh + 10).translated(-m.getX(), -m.getY());
+        const float bw = juce::jmin(110.0f, (float) bd.getWidth() / 5.0f), gp = bw * 0.5f;
+        const float x0 = (float) bd.getCentreX() - (3.0f * bw + 2.0f * gp) * 0.5f;
+        for (int k = 0; k < 3; ++k)
+        {
+            const int cx = (int) (x0 + (float) k * (bw + gp) + bw * 0.5f), cw = (int) juce::jmax(bw, 100.0f);
+            dxL[4 + k].setBounds(cx - cw / 2, bd.getBottom() - kh, cw, 16);
+            dx[4 + k].setBounds(cx - cw / 2, bd.getBottom() - kh + 18, cw, kh - 18);
+        }
     }
 
-    // OPTO-2A
+    // OPTO-2A: VU grande + GAIN / PEAK REDUCTION + modo
     {
         const auto m = optoRect;
-        laOn.setBounds(m.getX() + 8, m.getY() + 7, 28, 28);
-        vuLA.setBounds(m.getX() + 8, m.getY() + 42, m.getWidth() - 16, 130);
-        laGainLabel.setBounds(m.getX() + 8, m.getY() + 180, m.getWidth() - 16, 16);
-        laGain.setBounds(m.getX() + 8, m.getY() + 196, m.getWidth() - 16, 162 + ex / 2);
-        laPeakLabel.setBounds(m.getX() + 8, m.getY() + 364 + ex / 2, m.getWidth() - 16, 16);
-        laPeak.setBounds(m.getX() + 8, m.getY() + 380 + ex / 2, m.getWidth() - 16, 162 + ex / 2);
-        modeButtons.setBounds(m.getX() + 10, m.getY() + 548 + ex, m.getWidth() - 20, 40);
+        laOn.setBounds(m.getX() + 14, m.getY() + 10, 28, 28);
+        auto bd = body(m);
+        vuLA.setBounds(bd.removeFromLeft(bd.getWidth() * 38 / 100));
+        bd.removeFromLeft(PAD * 2);
+        auto kn = bd.removeFromTop(bd.getHeight() * 72 / 100);
+        knobs(kn, { { &laGainLabel, &laGain }, { &laPeakLabel, &laPeak } }, 320);
+        bd.removeFromTop(16);
+        modeButtons.setBounds(bd.getX() + (bd.getWidth() - 400) / 2, bd.getY(), 400, juce::jmin(56, bd.getHeight()));
     }
 
-    // TUBE-1A EQ (estilo Pultec): selectores de frecuencia con valores impresos + perillas 0-10
+    // TUBE-1A EQ: gráfico arriba + 3 secciones lado a lado
     {
         const auto m = pultRect;
-        pultOn.setBounds(m.getX() + 8, m.getY() + 7, 28, 28);
-        const int graphH = 88;
-        pultGraph.setBounds(m.getX() + 10, m.getY() + 40, m.getWidth() - 20, graphH);
-        const int H = m.getHeight() - 46 - graphH - 4;
-        const int gA = H * 33 / 100, gB = H * 33 / 100, gC = H - gA - gB;
-        const int y0 = m.getY() + 42 + graphH + 4;
-        const int gy[3] = { y0, y0 + gA, y0 + gA + gB };
-        for (int i = 0; i < 3; ++i) { pultSecY[i] = gy[i]; pultSecLabel[i].setBounds(m.getX() + 4, gy[i] + 2, m.getWidth() - 8, 14); }
-        const int kw = (m.getWidth() - 12) / 2;
-        auto group = [&](int gi, int gh, juce::Slider& sel, juce::Slider& k1, juce::Label& l1, juce::Slider& k2, juce::Label& l2)
+        pultOn.setBounds(m.getX() + 14, m.getY() + 10, 28, 28);
+        auto bd = body(m);
+        pultGraph.setBounds(bd.removeFromTop(150));
+        bd.removeFromTop(14);
+        const int colW = bd.getWidth() / 3;
+        for (int i = 0; i < 3; ++i)
         {
-            const int selH = (gh - 18) * 48 / 100;
-            sel.setBounds(m.getX() + (m.getWidth() - 116) / 2, gy[gi] + 18, 116, selH);
-            const int ry = gy[gi] + 18 + selH + 2;
-            l1.setBounds(m.getX() + 6, ry, kw, 14);          k1.setBounds(m.getX() + 6, ry + 14, kw, gh - 18 - selH - 18);
-            l2.setBounds(m.getX() + 6 + kw, ry, kw, 14);     k2.setBounds(m.getX() + 6 + kw, ry + 14, kw, gh - 18 - selH - 18);
+            pultSecY[i] = bd.getX() + i * colW;   // (x de cada columna)
+            pultSecLabel[i].setBounds(pultSecY[i] + 10, bd.getY(), colW - 20, 16);
+        }
+        auto column = [&](int ci, juce::Slider& sel, juce::Label* l1, juce::Slider* k1, juce::Label* l2, juce::Slider* k2)
+        {
+            auto c = juce::Rectangle<int>(pultSecY[ci] + 10, bd.getY() + 22, colW - 20, bd.getHeight() - 22);
+            const int selH = c.getHeight() * 46 / 100;
+            sel.setBounds(c.getX() + (c.getWidth() - 170) / 2, c.getY(), 170, selH);
+            c.removeFromTop(selH + 4);
+            if (l2 != nullptr) knobs(c, { { l1, k1 }, { l2, k2 } }, 200);
+            else knobs(c, { { l1, k1 } }, 200);
         };
-        group(0, gA, pultLowFreqS, pultLowBoost, pultLowBoostLabel, pultLowAtten, pultLowAttenLabel);
-        group(1, gB, pultHiFreqS, pultHiBoost, pultHiBoostLabel, pultHiBw, pultHiBwLabel);
-        // ATTEN SEL + ATTEN lado a lado
-        const int ch = juce::jmin(gC - 22, 120);
-        pultAttFreqS.setBounds(m.getX() + 4, gy[2] + 20, kw + 6, ch);
-        pultHiAttenLabel.setBounds(m.getX() + 6 + kw, gy[2] + 20, kw, 14);
-        pultHiAtten.setBounds(m.getX() + 6 + kw, gy[2] + 34, kw, ch - 14);
+        column(0, pultLowFreqS, &pultLowBoostLabel, &pultLowBoost, &pultLowAttenLabel, &pultLowAtten);
+        column(1, pultHiFreqS, &pultHiBoostLabel, &pultHiBoost, &pultHiBwLabel, &pultHiBw);
+        column(2, pultAttFreqS, &pultHiAttenLabel, &pultHiAtten, nullptr, nullptr);
     }
 
-    // SFX
+    // SFX: 7 capas con su MIX a la izquierda + 3 perillas a la derecha
     {
         const auto m = sfxRect;
-        sfxOn.setBounds(m.getX() + 6, m.getY() + 7, 28, 28);
-        sfxDry.setBounds(m.getX() + 8, m.getY() + 44, m.getWidth() - 16, 26);
-        const int rowH = 34 + ex / 14;
+        sfxOn.setBounds(m.getX() + 14, m.getY() + 10, 28, 28);
+        auto bd = body(m);
+        auto left = bd.removeFromLeft(bd.getWidth() * 54 / 100);
+        bd.removeFromLeft(PAD * 2);
+        sfxDry.setBounds(left.getX(), left.getY(), 260, 34);
+        left.removeFromTop(48);
+        const int rowH = left.getHeight() / 7;
         for (int i = 0; i < 7; ++i)
         {
-            const int y = m.getY() + 78 + i * rowH;
-            sfxBtn[i].setBounds(m.getX() + 8, y, 62, 28);
-            sfxMix[i].setBounds(m.getX() + 74, y, m.getWidth() - 82, 28);
+            const int y = left.getY() + i * rowH;
+            sfxBtn[i].setBounds(left.getX(), y + (rowH - 42) / 2, 170, 42);
+            sfxMix[i].setBounds(left.getX() + 190, y + (rowH - 36) / 2, left.getWidth() - 190, 36);
         }
-        const int yk = m.getY() + 78 + 7 * rowH + 6;
-        const int avail = m.getBottom() - 6 - yk;
-        const int knobH = juce::jmax(60, (avail - 36) / 2);
-        const int kw = (m.getWidth() - 12) / 2;
-        sfxP2Label.setBounds(m.getX() + 6, yk, kw, 14);
-        sfxP3Label.setBounds(m.getX() + 6 + kw, yk, kw, 14);
-        sfxP2.setBounds(m.getX() + 6, yk + 14, kw, knobH);
-        sfxP3.setBounds(m.getX() + 6 + kw, yk + 14, kw, knobH);
-        sfxToneLabel.setBounds(m.getX() + 8, yk + 18 + knobH, m.getWidth() - 16, 14);
-        sfxTone.setBounds(m.getX() + 8, yk + 32 + knobH, m.getWidth() - 16, knobH);
+        knobs(centred(bd, 340), { { &sfxP2Label, &sfxP2 }, { &sfxP3Label, &sfxP3 }, { &sfxToneLabel, &sfxTone } }, 230);
     }
 
-    // DELAY
+    // DELAY: tipos a la izquierda, 6 perillas en fila
     {
         const auto m = delayRect;
-        const int kw = 84;
-        delayOn.setBounds(m.getX() + 8, m.getY() + 5, 28, 28);
-        delaySync.setBounds(m.getRight() - 66, m.getY() + 8, 58, 24);
-        delayTap.setBounds(m.getRight() - 52, m.getY() + 33, 44, 18);
-        delayTimeLabel.setBounds(m.getX() + 6, m.getY() + 36, kw, 14);
-        delayTime.setBounds(m.getX() + 6, m.getY() + 50, kw, 84);
-        delayDivLabel.setBounds(m.getX() + 6, m.getY() + 36, kw, 14);
-        delayDiv.setBounds(m.getX() + 6, m.getY() + 50, kw, 84);
-        delayTypeList.setBounds(m.getX() + 94, m.getY() + 52, m.getWidth() - 98, 80);
-        delayFeedbackLabel.setBounds(m.getX() + 6, m.getY() + 138, kw, 14);
-        delayFeedback.setBounds(m.getX() + 6, m.getY() + 152, kw, 78);
-        delayMixLabel.setBounds(m.getX() + 94, m.getY() + 138, kw, 14);
-        delayMix.setBounds(m.getX() + 94, m.getY() + 152, kw, 78);
-        const int k3 = 60;
-        delayLowLabel.setBounds(m.getX() + 4, m.getY() + 236, k3, 14);
-        delayLow.setBounds(m.getX() + 4, m.getY() + 250, k3, m.getHeight() - 254);
-        delayHighLabel.setBounds(m.getX() + 64, m.getY() + 236, k3, 14);
-        delayHigh.setBounds(m.getX() + 64, m.getY() + 250, k3, m.getHeight() - 254);
-        delayDuckLabel.setBounds(m.getX() + 124, m.getY() + 236, k3, 14);
-        delayDuck.setBounds(m.getX() + 124, m.getY() + 250, k3, m.getHeight() - 254);
+        delayOn.setBounds(m.getX() + 14, m.getY() + 10, 28, 28);
+        delaySync.setBounds(m.getRight() - 98, m.getY() + 12, 74, 24);
+        delayTap.setBounds(m.getRight() - 170, m.getY() + 12, 60, 24);
+        auto bd = body(m);
+        auto left = bd.removeFromLeft(230);
+        delayTypeList.setBounds(centred(left, 220));
+        bd.removeFromLeft(PAD);
+        delayDivLabel.setBounds(delayTimeLabel.getBounds());
+        knobs(centred(bd, 340), { { &delayTimeLabel, &delayTime }, { &delayFeedbackLabel, &delayFeedback }, { &delayMixLabel, &delayMix },
+                                  { &delayLowLabel, &delayLow }, { &delayHighLabel, &delayHigh }, { &delayDuckLabel, &delayDuck } }, 210);
+        delayDiv.setBounds(delayTime.getBounds());
+        delayDivLabel.setBounds(delayTimeLabel.getBounds());
     }
 
-    // REVERB
+    // REVERB: tipos a la izquierda, 7 perillas en fila
     {
         const auto m = reverbRect;
-        const int kw = 84;
-        reverbOn.setBounds(m.getX() + 8, m.getY() + 5, 28, 28);
-        const int k3 = 60;
-        reverbSizeLabel.setBounds(m.getX() + 4, m.getY() + 36, k3, 14);
-        reverbSize.setBounds(m.getX() + 4, m.getY() + 50, k3, 84);
-        reverbDecayLabel.setBounds(m.getX() + 64, m.getY() + 36, k3, 14);
-        reverbDecay.setBounds(m.getX() + 64, m.getY() + 50, k3, 84);
-        reverbPreLabel.setBounds(m.getX() + 124, m.getY() + 36, k3, 14);
-        reverbPre.setBounds(m.getX() + 124, m.getY() + 50, k3, 84);
-        reverbMixLabel.setBounds(m.getX() + 6, m.getY() + 138, kw, 14);
-        reverbMix.setBounds(m.getX() + 6, m.getY() + 152, kw, 78);
-        reverbTypeList.setBounds(m.getX() + 96, m.getY() + 154, m.getWidth() - 100, 76);
-        reverbLowLabel.setBounds(m.getX() + 4, m.getY() + 236, k3, 14);
-        reverbLow.setBounds(m.getX() + 4, m.getY() + 250, k3, m.getHeight() - 254);
-        reverbHighLabel.setBounds(m.getX() + 64, m.getY() + 236, k3, 14);
-        reverbHigh.setBounds(m.getX() + 64, m.getY() + 250, k3, m.getHeight() - 254);
-        reverbDuckLabel.setBounds(m.getX() + 124, m.getY() + 236, k3, 14);
-        reverbDuck.setBounds(m.getX() + 124, m.getY() + 250, k3, m.getHeight() - 254);
+        reverbOn.setBounds(m.getX() + 14, m.getY() + 10, 28, 28);
+        auto bd = body(m);
+        auto left = bd.removeFromLeft(230);
+        reverbTypeList.setBounds(centred(left, 220));
+        bd.removeFromLeft(PAD);
+        knobs(centred(bd, 340), { { &reverbSizeLabel, &reverbSize }, { &reverbDecayLabel, &reverbDecay }, { &reverbPreLabel, &reverbPre }, { &reverbMixLabel, &reverbMix },
+                                  { &reverbLowLabel, &reverbLow }, { &reverbHighLabel, &reverbHigh }, { &reverbDuckLabel, &reverbDuck } }, 200);
     }
     layoutStage();
 }
@@ -1543,6 +1557,7 @@ juce::Rectangle<int> OhRightVoxAudioProcessorEditor::tabModuleRect(int tab) cons
         case 2: return eqRect;
         case 3: return deessRect;
         case 4: return fetRect;
+        case 12: return sslRect;
         case 5: return pultRect;
         case 6: return densRect;
         case 7: return vtRect;
@@ -1556,10 +1571,10 @@ juce::Rectangle<int> OhRightVoxAudioProcessorEditor::tabModuleRect(int tab) cons
 
 void OhRightVoxAudioProcessorEditor::setTab(int t)
 {
-    curTab = juce::jlimit(0, 11, t);
-    tabs.selected = curTab;
+    curTab = juce::jlimit(0, 12, t);
+    for (int d = 0; d < 13; ++d) if (kTabOrder[d] == curTab) tabs.selected = d;
     tabs.repaint();
-    layoutStage();
+    resized();
     repaint();
 }
 
@@ -1570,16 +1585,8 @@ void OhRightVoxAudioProcessorEditor::layoutStage()
     autoPage->setVisible(isAuto);
     view.setVisible(! isAuto);
     if (isAuto) { autoPage->setBounds(contentArea); infoCard = {}; return; }
-    const auto R = tabModuleRect(curTab);
-    if (R.isEmpty()) return;
-    const int cardW = 330, gapx = 18;
-    const float availW = (float) (contentArea.getWidth() - cardW - gapx - 8), availH = (float) contentArea.getHeight();
-    const float sc = juce::jmin(availW / (float) R.getWidth(), availH / (float) R.getHeight(), 2.2f);
-    const int vw = juce::roundToInt((float) R.getWidth() * sc), vh = juce::roundToInt((float) R.getHeight() * sc);
-    const int vx = contentArea.getX() + (contentArea.getWidth() - (vw + gapx + cardW)) / 2;
-    const int vy = contentArea.getY() + (contentArea.getHeight() - vh) / 2;
-    view.setBounds(vx, vy, vw, vh);
-    canvas.setBounds(0, 0, 1788, 672);
-    canvas.setTransform(juce::AffineTransform::scale(sc).translated(-(float) R.getX() * sc, -(float) R.getY() * sc));
-    infoCard = { vx + vw + gapx, vy, cardW, vh };
+    view.setBounds(contentArea);
+    canvas.setTransform(juce::AffineTransform());
+    canvas.setBounds(0, 0, contentArea.getWidth(), contentArea.getHeight());
+    infoCard = {};
 }

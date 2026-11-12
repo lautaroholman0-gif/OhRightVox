@@ -128,12 +128,19 @@ public:
         g.setColour(juce::Colour(0xff17171c)); g.drawEllipse(cx - rIn * 0.82f, cy - rIn * 0.82f, rIn * 1.64f, rIn * 1.64f, 1.0f);
         const float* shown = (haveResult && abSeg.selected == 1) ? resAfter : (haveResult ? resBefore : liveRing);
         const bool live = state == State::Listening;
+        if (liveLevel > 0.02f)   // aro que respira con el volumen de entrada
+        {
+            g.setColour(vio.withAlpha(0.10f + 0.35f * liveLevel));
+            const float pr = rIn * (0.80f + 0.07f * liveLevel);
+            g.drawEllipse(cx - pr, cy - pr, pr * 2.0f, pr * 2.0f, 1.5f + 2.5f * liveLevel);
+        }
         for (int i = 0; i < 72; ++i)
         {
             float v;
-            if (state == State::Idle && ! haveResult) v = 0.30f + 0.12f * std::sin(t * 1.3f + (float) i * 0.35f) + 0.07f * std::sin(t * 2.1f + (float) i * 0.9f);
+            if (state == State::Idle && ! haveResult) v = 0.06f + 0.9f * liveShown[i];
             else if (state == State::Analyzing) v = 0.32f + 0.30f * std::max(0.0f, std::sin(t * 5.0f - (float) i * 0.18f));
-            else v = shown[i];
+            else if (state == State::Listening) v = 0.06f + 0.9f * liveShown[i];
+            else v = liveLevel > 0.03f ? 0.5f * shown[i] + 0.5f * (0.06f + 0.9f * liveShown[i]) : shown[i];
             const float a = juce::MathConstants<float>::twoPi * ((float) i / 72.0f) - juce::MathConstants<float>::halfPi;
             const float len = 6.0f + v * (rIn * 0.42f);
             const float x0 = cx + std::cos(a) * (rIn + 6.0f), y0 = cy + std::sin(a) * (rIn + 6.0f);
@@ -261,9 +268,54 @@ private:
         for (auto& v : liveRing) v = 0.0f;
     }
 
+    // anillo vivo: espectro del audio que entra ahora mismo (72 barras, 80 Hz - 12 kHz)
+    void updateLiveSpectrum()
+    {
+        constexpr int N = 2048;
+        static juce::dsp::FFT fft(11);
+        float buf[N * 2] {};
+        const int end = proc.livePos.load(std::memory_order_acquire);
+        const int L = OhRightVoxAudioProcessor::liveN;
+        float rms = 0.0f;
+        for (int i = 0; i < N; ++i)
+        {
+            const float w = 0.5f - 0.5f * std::cos(juce::MathConstants<float>::twoPi * (float) i / (float) (N - 1));
+            const float x = proc.liveBuf[(end - N + i + L * 2) % L];
+            rms += x * x;
+            buf[i] = x * w;
+        }
+        rms = std::sqrt(rms / (float) N);
+        fft.performFrequencyOnlyForwardTransform(buf);
+        const float sr = (float) juce::jmax(8000.0, proc.getSampleRate());
+        const float binHz = sr / (float) N;
+        const float lvlDb = juce::Decibels::gainToDecibels(rms, -100.0f);
+        const bool sound = lvlDb > -60.0f;
+        float raw[72];
+        for (int i = 0; i < 72; ++i)
+        {
+            const float f0 = 80.0f * std::pow(150.0f, (float) i / 72.0f), f1 = 80.0f * std::pow(150.0f, (float) (i + 1) / 72.0f);
+            const int b0 = juce::jlimit(1, N / 2 - 1, (int) (f0 / binHz)), b1 = juce::jlimit(b0 + 1, N / 2, (int) std::ceil(f1 / binHz));
+            float m = 0.0f;
+            for (int b = b0; b < b1; ++b) m = juce::jmax(m, buf[b]);
+            const float db = juce::Decibels::gainToDecibels(m / (float) N * 4.0f, -120.0f);
+            // pendiente +3 dB/oct para compensar la caída natural de la voz
+            const float tilt = 3.0f * std::log2(f0 / 800.0f);
+            raw[i] = sound ? juce::jlimit(0.0f, 1.0f, (db + tilt + 78.0f) / 50.0f) : 0.0f;
+        }
+        for (int i = 0; i < 72; ++i)
+        {
+            const float sm = 0.5f * (raw[i] + 0.5f * (raw[(i + 71) % 72] + raw[(i + 1) % 72]));   // suaviza vecinos
+            const float k = sm > liveShown[i] ? 0.55f : 0.14f;   // sube rápido, cae lento
+            liveShown[i] += (sm - liveShown[i]) * k;
+        }
+        const float lv = sound ? juce::jlimit(0.0f, 1.0f, (lvlDb + 60.0f) / 48.0f) : 0.0f;
+        liveLevel += (lv - liveLevel) * (lv > liveLevel ? 0.5f : 0.12f);
+    }
+
     void timerCallback() override
     {
         if (! isVisible()) return;
+        updateLiveSpectrum();
         if (state == State::Listening)
         {
             const int pos = proc.capPos.load();
@@ -321,7 +373,7 @@ private:
     bool haveResult = false;
     am::Result result;
     std::map<juce::String, float> snapBefore;
-    float liveRing[72] {}, resBefore[72] {}, resAfter[72] {};
+    float liveRing[72] {}, resBefore[72] {}, resAfter[72] {}, liveShown[72] {}, liveLevel = 0.0f;
     juce::String errorText;
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR(AutoMixPage)

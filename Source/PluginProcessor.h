@@ -296,9 +296,13 @@ public:
 
     // Niveles para los medidores (el editor los lee y los pone a cero)
     std::atomic<float> inPeak[2] { { 0.0f }, { 0.0f } }, outPeak[2] { { 0.0f }, { 0.0f } };
-    std::atomic<float> gr1176 { 0.0f }, grLA2A { 0.0f }, grDeess { 0.0f }, grGate { 0.0f };
+    std::atomic<float> grSSL { 0.0f }, gr1176 { 0.0f }, grLA2A { 0.0f }, grDeess { 0.0f }, grGate { 0.0f };
 
     // Captura de la voz para el análisis de AUTO MIX (la señal que entra a la cadena, ya con INPUT aplicado)
+    // espejo del audio de entrada (siempre activo) para el anillo en vivo del AUTO MIX
+    static constexpr int liveN = 4096;
+    float liveBuf[liveN] {};
+    std::atomic<int> livePos { 0 };
     std::vector<float> capBuf;
     std::atomic<int> capState { 0 };   // 0 = libre, 1 = grabando, 2 = lista
     std::atomic<int> capPos { 0 };
@@ -354,6 +358,8 @@ private:
 
     // DENSITY (multibanda, compresión hacia arriba y hacia abajo)
     juce::dsp::LinkwitzRileyFilter<float> dLp1, dHp1, dLp2, dHp2, dAp2;
+    float sslEnv = 0.0f, sslF = 0.0f, sslS = 0.0f, sslState = 0.0f;
+    float densLastXLo = 88.0f, densLastXHi = 2500.0f;
     float dEnv[3] = { 0.0f, 0.0f, 0.0f }, dGainDb[3] = { 0.0f, 0.0f, 0.0f };
 public:
     std::atomic<float> densAct[3] { { 0.0f }, { 0.0f }, { 0.0f } };   // lo que hace cada banda (dB), para los indicadores
