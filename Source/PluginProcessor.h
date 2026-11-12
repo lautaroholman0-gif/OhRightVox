@@ -298,9 +298,23 @@ public:
     std::atomic<float> inPeak[2] { { 0.0f }, { 0.0f } }, outPeak[2] { { 0.0f }, { 0.0f } };
     std::atomic<float> gr1176 { 0.0f }, grLA2A { 0.0f }, grDeess { 0.0f }, grGate { 0.0f };
 
+    // Captura de la voz para el análisis de AUTO MIX (la señal que entra a la cadena, ya con INPUT aplicado)
+    std::vector<float> capBuf;
+    std::atomic<int> capState { 0 };   // 0 = libre, 1 = grabando, 2 = lista
+    std::atomic<int> capPos { 0 };
+    int capLen = 0;
+    void startCapture(double seconds)
+    {
+        capState.store(0);
+        capLen = (int) (seconds * currentSampleRate);
+        capBuf.assign((size_t) capLen, 0.0f);
+        capPos.store(0);
+        capState.store(1, std::memory_order_release);
+    }
+
 private:
     using Filter = juce::dsp::IIR::Filter<float>;
-    void updateEq(const float (&v)[20]);
+    void updateEq(const float (&v)[44]);
     void updatePultec(const orvdsp::PultecSettings&);
     void updateVt(const float (&v)[11]);
 
@@ -319,8 +333,10 @@ private:
     float revRamp = 0.0f;   // entrada suave al prender el reverb
     double currentSampleRate = 44100.0;
 
-    Filter hpf[2], low[2], mid[2], hiMid[2], high[2], loMid[2], pres[2];
-    float eqCache[20] = {};
+    Filter hpf[2], lpf[2], bandF[2][8];
+    Filter lpfX[2][3];
+    int lpfStages = 1;
+    float eqCache[44] = {};
     Filter hpfX[2][3];   // etapas extra del corte de graves (24 y 48 dB/oct)
     int hpfStages = 1;
     float laMs = 0.0f;

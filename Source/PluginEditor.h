@@ -2,6 +2,7 @@
 #include <JuceHeader.h>
 #include "PluginProcessor.h"
 #include "UIComponents.h"
+#include "AutoMixUI.h"
 
 class OhRightVoxAudioProcessorEditor : public juce::AudioProcessorEditor,
                                        public juce::TooltipClient,
@@ -12,6 +13,7 @@ public:
     juce::String getTooltip() override;
     ~OhRightVoxAudioProcessorEditor() override;
     void paint(juce::Graphics&) override;
+    void paintCanvas(juce::Graphics&);
     void resized() override;
 
 private:
@@ -92,7 +94,7 @@ private:
     orv::DeessGraph deessGraph;
     orv::PultecGraph pultGraph;
     orv::VuMeter vu1176 { "GAIN REDUCTION" }, vuLA { "VU" };
-    orv::ChoiceButtons ratioButtons, modeButtons, hpfSlopeB;
+    orv::ChoiceButtons ratioButtons, modeButtons, hpfSlopeB, lpfSlopeB, eqTypeB;
     orv::RadioList delayTypeList, reverbTypeList;
     orv::OrvSlider pultLowFreqS, pultHiFreqS, pultAttFreqS;   // selectores de frecuencia (perillas de pasos)
     juce::Label pultSecLabel[3];
@@ -104,6 +106,22 @@ private:
     juce::TextButton presetPrev { "<" }, presetNext { ">" }, presetSave { "GUARDAR" }, presetDelete { "BORRAR" };
     std::vector<std::pair<juce::String, bool>> presetEntries;   // (nombre, es de fábrica)
     orv::StereoMeter inMeter { true }, outMeter { false };
+
+    // pestañas: "view" recorta el módulo elegido y "canvas" tiene todos los módulos en su tamaño original (se amplía con una transformación)
+    struct CanvasC : juce::Component
+    {
+        std::function<void(juce::Graphics&)> onPaint;
+        void paint(juce::Graphics& g) override { if (onPaint) onPaint(g); }
+    };
+    juce::Component view;
+    CanvasC canvas;
+    orv::TabStrip tabs;
+    std::unique_ptr<orv::AutoMixPage> autoPage;
+    int curTab = 0;
+    juce::Rectangle<int> contentArea { 120, 100, 1548, 692 }, infoCard;
+    void setTab(int);
+    void layoutStage();
+    juce::Rectangle<int> tabModuleRect(int) const;
 
     juce::Rectangle<int> sfxRect, inputRect, gateRect, eqRect, deessRect, fetRect, vtRect, densRect, optoRect, delayRect, reverbRect, pultRect, outputRect;
     float inShown[2] = { -100.0f, -100.0f }, outShown[2] = { -100.0f, -100.0f };

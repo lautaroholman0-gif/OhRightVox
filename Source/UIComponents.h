@@ -656,6 +656,8 @@ namespace orv
             }
         }
 
+        void setParamId (const juce::String& newId) { id = newId; repaint(); }
+
         void mouseDown (const juce::MouseEvent& e) override
         {
             const int n = labels.size();
@@ -949,21 +951,27 @@ namespace orv
     class EqGraph : public GraphBase
     {
     public:
-        struct NodeDef { const char* freq; const char* gain; const char* q; const char* name; juce::Colour colour; };
+        struct NodeDef { const char* freq; const char* gain; const char* q; const char* name; juce::Colour colour; const char* type; const char* on; };
+        static constexpr int numNodes = 10;   // 0 = LOW CUT, 1..8 = puntos libres, 9 = HIGH CUT
 
         static const NodeDef& node (int i)
         {
             const juce::Colour nc (0xffdcd2f5);
-            static const NodeDef defs[7] = {
-                { "hpfFreq",     nullptr,       nullptr,      "LOW CUT", col::text },
-                { "eqLowFreq",   "eqLowGain",   "eqLowQ",     "LOW",     nc },
-                { "eqMidFreq",   "eqMidGain",   "eqMidQ",     "MID",     nc },
-                { "eqHiMidFreq", "eqHiMidGain", "eqHiMidQ",   "HI-MID",  nc },
-                { "eqHighFreq",  "eqHighGain",  "eqHighQ",    "HIGH",    nc },
-                { "eqLoMidFreq", "eqLoMidGain", "eqLoMidQ",   "LO-MID",  nc },
-                { "eqPresFreq",  "eqPresGain",  "eqPresQ",    "PRESENCE", nc } };
+            static const NodeDef defs[numNodes] = {
+                { "hpfFreq",     nullptr,       nullptr,      "LOW CUT",  col::text, nullptr,        "hpfOn" },
+                { "eqLowFreq",   "eqLowGain",   "eqLowQ",     "1",        nc, "eqLowType",   "eqLowOn" },
+                { "eqMidFreq",   "eqMidGain",   "eqMidQ",     "2",        nc, "eqMidType",   "eqMidOn" },
+                { "eqHiMidFreq", "eqHiMidGain", "eqHiMidQ",   "3",        nc, "eqHiMidType", "eqHiMidOn" },
+                { "eqHighFreq",  "eqHighGain",  "eqHighQ",    "4",        nc, "eqHighType",  "eqHighOn" },
+                { "eqLoMidFreq", "eqLoMidGain", "eqLoMidQ",   "5",        nc, "eqLoMidType", "eqLoMidOn" },
+                { "eqPresFreq",  "eqPresGain",  "eqPresQ",    "6",        nc, "eqPresType",  "eqPresOn" },
+                { "eqX1Freq",    "eqX1Gain",    "eqX1Q",      "7",        nc, "eqX1Type",    "eqX1On" },
+                { "eqX2Freq",    "eqX2Gain",    "eqX2Q",      "8",        nc, "eqX2Type",   "eqX2On" },
+                { "lpfFreq",     nullptr,       nullptr,      "HIGH CUT", col::text, nullptr,    "lpfOn" } };
             return defs[i];
         }
+
+        static bool isBand (int i) { return i >= 1 && i <= 8; }
 
         explicit EqGraph (OhRightVoxAudioProcessor& p) : GraphBase (p, col::teal) {}
 
@@ -1041,21 +1049,34 @@ namespace orv
             std::vector<C::Ptr> cHpfX;
             for (int k = 0; k < (hpfSlopeI == 0 ? 0 : (hpfSlopeI == 1 ? 1 : 3)); ++k)
                 cHpfX.push_back (C::makeHighPass (sr, param ("hpfFreq"), hpfSlopeI == 1 ? hq24[1] : hq48[k + 1]));
-            auto cLow  = C::makeLowShelf (sr, param ("eqLowFreq"), param ("eqLowQ"), gain (param ("eqLowGain")));
-            auto cMid  = orvdsp::peakMatched (sr, param ("eqMidFreq"), param ("eqMidQ"), gain (param ("eqMidGain")));
-            auto cHiM  = orvdsp::peakMatched (sr, param ("eqHiMidFreq"), param ("eqHiMidQ"), gain (param ("eqHiMidGain")));
-            auto cHigh = C::makeHighShelf (sr, param ("eqHighFreq"), param ("eqHighQ"), gain (param ("eqHighGain")));
-            auto cLoM  = orvdsp::peakMatched (sr, param ("eqLoMidFreq"), param ("eqLoMidQ"), gain (param ("eqLoMidGain")));
-            auto cPres = orvdsp::peakMatched (sr, param ("eqPresFreq"), param ("eqPresQ"), gain (param ("eqPresGain")));
+            auto cLpf  = C::makeLowPass (sr, juce::jmin (param ("lpfFreq"), (float) (0.45 * sr)), param ("lpfSlope") < 0.5f ? 0.7071f : hq24[0]);
+            const bool lpfOn = param ("lpfOn") > 0.5f;
+            const int lpfSlopeI = juce::jlimit (0, 2, juce::roundToInt (param ("lpfSlope")));
+            std::vector<C::Ptr> cLpfX;
+            for (int k = 0; k < (lpfSlopeI == 0 ? 0 : (lpfSlopeI == 1 ? 1 : 3)); ++k)
+                cLpfX.push_back (C::makeLowPass (sr, juce::jmin (param ("lpfFreq"), (float) (0.45 * sr)), lpfSlopeI == 1 ? hq24[1] : hq48[k + 1]));
+            if (lpfSlopeI == 2) cLpf = C::makeLowPass (sr, juce::jmin (param ("lpfFreq"), (float) (0.45 * sr)), hq48[0]);
+            std::vector<C::Ptr> cb;
+            for (int i = 1; i <= 8; ++i)
+            {
+                const auto n = node (i);
+                const bool on = param (n.on) > 0.5f && std::abs (param (n.gain)) > 1.0e-4f;
+                const float gf = on ? gain (param (n.gain)) : 1.0f;
+                const float f = juce::jmin (param (n.freq), (float) (0.45 * sr));
+                const int ty = juce::jlimit (0, 2, juce::roundToInt (param (n.type)));
+                if (ty == 1)      cb.push_back (C::makeLowShelf (sr, f, juce::jlimit (0.3f, 4.0f, param (n.q)), gf));
+                else if (ty == 2) cb.push_back (C::makeHighShelf (sr, f, juce::jlimit (0.3f, 4.0f, param (n.q)), gf));
+                else              cb.push_back (orvdsp::peakMatched (sr, f, param (n.q), gf));
+            }
 
             juce::Path curve;
             const float y0 = yDb (0.0f);
             for (int px = 0; px <= (int) r.getWidth(); px += 2)
             {
                 const float f = fOfX (r.getX() + (float) px);
-                float mag = cLow->getMagnitudeForFrequency (f, sr) * cMid->getMagnitudeForFrequency (f, sr)
-                          * cHiM->getMagnitudeForFrequency (f, sr) * cHigh->getMagnitudeForFrequency (f, sr)
-                          * cLoM->getMagnitudeForFrequency (f, sr) * cPres->getMagnitudeForFrequency (f, sr);
+                float mag = 1.0f;
+                for (auto& c0 : cb) mag *= c0->getMagnitudeForFrequency (f, sr);
+                if (lpfOn) { mag *= cLpf->getMagnitudeForFrequency (f, sr); for (auto& lx : cLpfX) mag *= lx->getMagnitudeForFrequency (f, sr); }
                 if (hpfOn) { mag *= cHpf->getMagnitudeForFrequency (f, sr); for (auto& hx : cHpfX) mag *= hx->getMagnitudeForFrequency (f, sr); }
                 const float y = yDb (juce::Decibels::gainToDecibels (mag, -60.0f));
                 if (px == 0) curve.startNewSubPath (r.getX(), y); else curve.lineTo (r.getX() + (float) px, y);
@@ -1070,14 +1091,16 @@ namespace orv
 
             // puntos
             std::vector<juce::Rectangle<float>> placedLabels;
-            for (int i = 0; i < 7; ++i)
+            for (int i = 0; i < numNodes; ++i)
             {
                 const auto n = node (i);
+                const bool band = isBand (i);
+                const bool nodeOn = nodeIsOn (i);
+                if (band && ! nodeOn) continue;                     // punto borrado: no se dibuja
                 const auto p = nodePos (i);
                 const bool active = (i == hover || i == dragging);
                 const bool isSel = i == selected;
                 const bool soloed = proc.eqSolo.load() == i;
-                const bool nodeOn = i != 0 || hpfOn;
                 const float rad = active ? 12.0f : 10.0f;
                 if (active || isSel)
                 {
@@ -1089,32 +1112,28 @@ namespace orv
                     g.setColour (juce::Colours::white);
                     g.drawEllipse (p.x - 17.0f, p.y - 17.0f, 34.0f, 34.0f, 2.4f);
                 }
-                if (nodeOn)
+                if (! band)   // LOW CUT / HIGH CUT: rombo
                 {
-                    g.setColour (n.colour);
-                    g.fillEllipse (p.x - rad, p.y - rad, rad * 2.0f, rad * 2.0f);
-                    g.setColour (isSel ? juce::Colours::white : juce::Colour (0xff0a1218));
-                    g.drawEllipse (p.x - rad, p.y - rad, rad * 2.0f, rad * 2.0f, isSel ? 2.4f : 2.0f);
+                    juce::Path dm;
+                    dm.addQuadrilateral (p.x, p.y - rad - 1.0f, p.x + rad + 1.0f, p.y, p.x, p.y + rad + 1.0f, p.x - rad - 1.0f, p.y);
+                    g.setColour (nodeOn ? juce::Colour (0xfff1f1f4) : juce::Colour (0xff0b0b0e));
+                    g.fillPath (dm);
+                    g.setColour (nodeOn ? (isSel ? col::teal : juce::Colour (0xff0a1218)) : col::off);
+                    g.strokePath (dm, juce::PathStrokeType (isSel ? 2.4f : 2.0f));
+                    g.setColour (nodeOn ? col::text : col::off);
+                    g.setFont (font (10.0f, true));
+                    auto lr = juce::Rectangle<float> (90.0f, 12.0f).withCentre ({ p.x + (i == 0 ? 56.0f : -56.0f), p.y });
+                    g.drawText (nodeOn ? juce::String (n.name) : juce::String (n.name) + " OFF", lr, juce::Justification::centred);
                 }
                 else
                 {
-                    g.setColour (col::off);
-                    g.drawEllipse (p.x - rad, p.y - rad, rad * 2.0f, rad * 2.0f, 2.0f);
-                }
-                g.setColour (nodeOn ? n.colour : col::off);
-                g.setFont (font (10.0f, true));
-                {   // si dos carteles se pisan, el segundo sube un renglón
-                    auto lr = juce::Rectangle<float> (90.0f, 12.0f).withCentre ({ p.x, juce::jmax (p.y - 21.0f, 12.0f) });
-                    for (int tries = 0; tries < 4; ++tries)
-                    {
-                        bool hit = false;
-                        for (auto& o : placedLabels)
-                            if (o.reduced (18.0f, 0.0f).intersects (lr.reduced (18.0f, 0.0f))) { hit = true; break; }
-                        if (! hit) break;
-                        lr = lr.translated (0.0f, -11.0f);
-                    }
-                    placedLabels.push_back (lr);
-                    g.drawText (soloed ? juce::String (n.name) + " SOLO" : juce::String (n.name), lr, juce::Justification::centred);
+                    g.setColour (n.colour);
+                    g.fillEllipse (p.x - rad, p.y - rad, rad * 2.0f, rad * 2.0f);
+                    g.setColour (isSel ? col::teal : juce::Colour (0xff0a1218));
+                    g.drawEllipse (p.x - rad, p.y - rad, rad * 2.0f, rad * 2.0f, isSel ? 2.4f : 2.0f);
+                    g.setColour (juce::Colour (0xff0a1218));
+                    g.setFont (font (11.0f, true));
+                    g.drawText (n.name, juce::Rectangle<float> (rad * 2.0f, rad * 2.0f).withCentre (p), juce::Justification::centred);
                 }
             }
 
@@ -1124,13 +1143,16 @@ namespace orv
             if (sel >= 0)
             {
                 const auto n = node (sel);
-                juce::String t = juce::String (n.name) + "   " + formatFreq (param (n.freq));
+                static const char* typeNames[3] = { "BELL", "LOW SHELF", "HIGH SHELF" };
+                juce::String t = isBand (sel) ? "POINT " + juce::String (n.name) + "  " + typeNames[juce::jlimit (0, 2, juce::roundToInt (param (n.type)))]
+                                              : juce::String (n.name);
+                t << "   " << formatFreq (param (n.freq));
                 if (n.gain != nullptr)
                     t << "   " << (param (n.gain) > 0.0f ? "+" : "") << juce::String (param (n.gain), 1) << " dB"
                       << "   Q " << juce::String (param (n.q), 2);
                 else
-                    t << (hpfOn ? "   (doble clic: apagar)" : "   APAGADO (doble clic: encender)");
-                g.setColour (n.colour);
+                    t << (nodeIsOn (sel) ? "   (doble clic: apagar)" : "   APAGADO (doble clic: encender)");
+                g.setColour (col::text);
                 g.drawText (t, getLocalBounds().toFloat().withTrimmedLeft (14.0f).withHeight (20.0f), juce::Justification::centredLeft);
             }
         }
@@ -1153,7 +1175,7 @@ namespace orv
                 {
                     selected = i;
                     if (onSelect) onSelect (i);
-                    proc.eqSolo = i;      // SOLO mientras se mantiene apretado el clic derecho (y se puede arrastrar)
+                    proc.eqSolo = i;
                     soloHeld = true;
                     const auto n = node (i);
                     beginGesture (n.freq);
@@ -1163,7 +1185,29 @@ namespace orv
                 return;
             }
             dragging = hitTest (e.position);
-            if (dragging < 0) return;
+            if (dragging < 0)   // lugar vacío: se crea un punto nuevo ahí mismo (usa el primero libre)
+            {
+                if (! plot().expanded (6.0f).contains (e.position)) return;
+                for (int i = 1; i <= 8; ++i)
+                {
+                    if (nodeIsOn (i)) continue;
+                    const auto n = node (i);
+                    beginGesture (n.on); beginGesture (n.type); beginGesture (n.freq); beginGesture (n.gain); beginGesture (n.q);
+                    setParam (n.type, 0.0f);
+                    setParam (n.q, 1.0f);
+                    setParam (n.freq, fOfX (e.position.x));
+                    setParam (n.gain, juce::jlimit (-12.0f, 12.0f, dbOfY (e.position.y)));
+                    setParam01 (n.on, 1.0f);
+                    endGesture (n.on); endGesture (n.type); endGesture (n.q);
+                    dragging = i;                                 // se puede seguir arrastrando sin soltar
+                    break;
+                }
+                if (dragging < 0) return;                         // ya están los 8 puntos usados
+                selected = dragging;
+                if (onSelect) onSelect (dragging);
+                repaint();
+                return;                                           // freq y gain ya tienen su gesto abierto
+            }
             selected = dragging;
             if (onSelect) onSelect (dragging);
             const auto n = node (dragging);
@@ -1197,7 +1241,7 @@ namespace orv
         {
             int i = hitTest (e.position);
             if (i < 0) i = hover;
-            if (i < 1) return;                       // el Low Cut no tiene Q
+            if (! isBand (i)) return;                // los cortes no tienen Q
             const auto n = node (i);
             beginGesture (n.q);
             setParam (n.q, param (n.q) * std::exp (w.deltaY * 3.0f));
@@ -1208,11 +1252,18 @@ namespace orv
         void mouseDoubleClick (const juce::MouseEvent& e) override
         {
             int i = hitTest (e.position);
-            if (i >= 0 && nodePos (i).getDistanceFrom (e.position) > 10.0f) i = -1;   // solo el centro del punto lo resetea
-            if (i < 0) { if (onToggleBig) onToggleBig(); return; }
+            if (i >= 0 && nodePos (i).getDistanceFrom (e.position) > 14.0f) i = -1;   // solo el centro del punto
+            if (i < 0) return;
             const auto n = node (i);
-            if (n.gain) { resetParam (n.gain); resetParam (n.q); }
-            else        { beginGesture ("hpfOn"); setParam01 ("hpfOn", param ("hpfOn") > 0.5f ? 0.0f : 1.0f); endGesture ("hpfOn"); }
+            if (isBand (i))   // borrar el punto: queda libre para crear otro
+            {
+                beginGesture (n.on); beginGesture (n.gain);
+                setParam (n.gain, 0.0f);
+                setParam01 (n.on, 0.0f);
+                endGesture (n.on); endGesture (n.gain);
+                if (selected == i) { selected = 2; if (onSelect) onSelect (2); }
+            }
+            else { beginGesture (n.on); setParam01 (n.on, nodeIsOn (i) ? 0.0f : 1.0f); endGesture (n.on); }
             repaint();
         }
 
@@ -1264,8 +1315,9 @@ namespace orv
         int hitTest (juce::Point<float> p) const
         {
             int best = -1; float bestD = 18.0f;
-            for (int i = 0; i < 7; ++i)
+            for (int i = 0; i < numNodes; ++i)
             {
+                if (isBand (i) && ! nodeIsOn (i)) continue;
                 const float d = nodePos (i).getDistanceFrom (p);
                 if (d <= bestD) { bestD = d; best = i; }
             }
@@ -1289,5 +1341,6 @@ namespace orv
 
         bool soloHeld = false;
         int hover = -1, dragging = -1, selected = 2;
+        bool nodeIsOn (int i) const { return param (node (i).on) > 0.5f; }
     };
 }
