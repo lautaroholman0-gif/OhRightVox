@@ -57,15 +57,6 @@ private:
     float gripStartScale = 1.0f, gripStartW = 1.0f, curScale = 0.82f;
     std::unique_ptr<juce::AudioProcessorValueTreeState::ButtonAttachment> deessWideAttach;
     std::unique_ptr<juce::AudioProcessorValueTreeState::ButtonAttachment> bypassAllAttach;
-    juce::ToggleButton sslOn;
-    orv::OrvSlider sslThr, sslMakeup, sslMix;
-    juce::Label sslThrLabel, sslMakeupLabel, sslMixLabel, sslRatioLabel, sslAtkLabel, sslRelLabel;
-    orv::ChoiceButtons sslRatioB, sslAtkB, sslRelB;
-    orv::VuMeter vuSSL { "GAIN REDUCTION" };
-    float grSSLShown = 0.0f;
-    juce::Rectangle<int> sslRect;
-    std::unique_ptr<juce::AudioProcessorValueTreeState::SliderAttachment> sslThrA, sslMakeupA, sslMixA;
-    std::unique_ptr<juce::AudioProcessorValueTreeState::ButtonAttachment> sslOnA;
     juce::ToggleButton sfxOn, deessSolo, gateBypass, vtOn, densOn, eqColor, c76On, laOn, deessOn, pultOn, delayOn, reverbOn, delaySync;
     orv::OrvSlider inGain, output;
     orv::OrvSlider gateThr, gateRel, gateAtk;

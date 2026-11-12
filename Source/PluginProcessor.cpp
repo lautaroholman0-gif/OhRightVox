@@ -84,13 +84,6 @@ juce::AudioProcessorValueTreeState::ParameterLayout OhRightVoxAudioProcessor::cr
     layout.add(std::make_unique<APF>("deessFreq", "De-esser Frequency", logRange(2000.0f, 12000.0f), 6500.0f));
 
     // compresor rápido (estilo 1176)
-    layout.add(std::make_unique<APB>("sslOn", "SSL Comp On", false));
-    layout.add(std::make_unique<APF>("sslThr", "SSL Threshold", juce::NormalisableRange<float>(-30.0f, 0.0f, 0.1f), -12.0f));
-    layout.add(std::make_unique<APC>("sslRatio", "SSL Ratio", juce::StringArray { "2:1", "4:1", "10:1" }, 1));
-    layout.add(std::make_unique<APC>("sslAtk", "SSL Attack", juce::StringArray { "0.1", "0.3", "1", "3", "10", "30" }, 2));
-    layout.add(std::make_unique<APC>("sslRel", "SSL Release", juce::StringArray { "0.1", "0.3", "0.6", "1.2", "AUTO" }, 2));
-    layout.add(std::make_unique<APF>("sslMakeup", "SSL Makeup", juce::NormalisableRange<float>(0.0f, 15.0f, 0.1f), 0.0f));
-    layout.add(std::make_unique<APF>("sslMix", "SSL Mix", juce::NormalisableRange<float>(0.0f, 100.0f, 0.1f), 100.0f));
     layout.add(std::make_unique<APB>("c76On", "Fast Comp On", true));
     layout.add(std::make_unique<APF>("c76In", "Fast Input", juce::NormalisableRange<float>(0.0f, 100.0f, 0.1f), 33.3f));
     layout.add(std::make_unique<APF>("c76Atk", "Fast Attack", logRange(0.02f, 0.8f), 0.2f));
@@ -447,20 +440,6 @@ void OhRightVoxAudioProcessor::processBlock(juce::AudioBuffer<float>& buffer, ju
 
     // compresor rápido (estilo 1176 Rev A: ataque muy rápido, soltado en dos etapas, algo de "grit")
     static const float ratios1176[5] = { 4.0f, 8.0f, 12.0f, 20.0f, 12.0f };
-    // compresor de canal tipo SSL (VCA, de golpe y pegada)
-    const bool sslOn = P("sslOn") > 0.5f;
-    const float sslThr = P("sslThr");
-    static const float sslRatios[3] = { 2.0f, 4.0f, 10.0f }, sslAtks[6] = { 0.1f, 0.3f, 1.0f, 3.0f, 10.0f, 30.0f }, sslRels[4] = { 0.1f, 0.3f, 0.6f, 1.2f };
-    const float sslSlope = 1.0f - 1.0f / sslRatios[juce::jlimit(0, 2, juce::roundToInt(P("sslRatio")))];
-    const bool sslAuto = juce::roundToInt(P("sslRel")) >= 4;
-    const float sslAtkC = std::exp(-1.0f / (sslAtks[juce::jlimit(0, 5, juce::roundToInt(P("sslAtk")))] * 0.001f * sr));
-    const float sslRelMain = sslAuto ? 0.25f : sslRels[juce::jlimit(0, 3, juce::roundToInt(P("sslRel")))];
-    const float sslRelC = std::exp(-1.0f / (sslRelMain * sr));
-    const float sslRelSlowC = std::exp(-1.0f / (1.4f * sr));
-    const float sslMakeupG = juce::Decibels::decibelsToGain(P("sslMakeup"));
-    const float sslMixV = P("sslMix") * 0.01f;
-    float maxGrSSL = 0.0f;
-
     const bool c76On = P("c76On") > 0.5f;
     const int ratioIdx1176 = juce::jlimit(0, 4, juce::roundToInt(P("c76Ratio")));
     const bool all1176 = ratioIdx1176 == 4;                 // "todos los botones": agresivo y sucio
@@ -694,30 +673,6 @@ void OhRightVoxAudioProcessor::processBlock(juce::AudioBuffer<float>& buffer, ju
             maxGrDeess = juce::jmax(maxGrDeess, deessState);
         }
         else { deessState = 0.0f; deessEnv = 0.0f; }
-
-        if (sslOn)
-        {
-            float pk = std::abs(s[0]);
-            if (numCh > 1) pk = juce::jmax(pk, std::abs(s[1]));
-            sslEnv = juce::jmax(pk, sslEnv * 0.9990f);   // detector de picos con caída corta (suaviza el rizado)
-            const float over = juce::Decibels::gainToDecibels(sslEnv, -100.0f) - sslThr;
-            float target = 0.0f;
-            const float knee = 4.0f;
-            if (2.0f * over > knee) target = over * sslSlope;
-            else if (2.0f * over > -knee) { const float t = over + knee * 0.5f; target = sslSlope * t * t / (2.0f * knee); }
-            const float relC = target < sslState ? (sslAuto ? sslRelC : sslRelC) : sslAtkC;
-            sslF = target + (target > sslF ? sslAtkC : relC) * (sslF - target);
-            if (sslAuto) sslS = target + (target > sslS ? sslAtkC : sslRelSlowC) * (sslS - target);
-            sslState = sslAuto ? juce::jmax(sslF, 0.6f * sslS) : sslF;   // AUTO: rápido en picos, lento si comprime sostenido
-            const float gain = juce::Decibels::decibelsToGain(-sslState);
-            for (int c = 0; c < numCh; ++c)
-            {
-                const float wet = s[c] * gain * sslMakeupG;
-                s[c] = s[c] * (1.0f - sslMixV) + wet * sslMixV;
-            }
-            maxGrSSL = juce::jmax(maxGrSSL, sslState);
-        }
-        else { sslState = 0.0f; sslF = 0.0f; sslS = 0.0f; sslEnv = 0.0f; }
 
         if (c76On)
         {
@@ -1253,7 +1208,6 @@ void OhRightVoxAudioProcessor::processBlock(juce::AudioBuffer<float>& buffer, ju
         outPeak[c].store(juce::jmax(outPeak[c].load(), op));
     }
     gr1176.store(juce::jmax(gr1176.load(), maxGr1176));
-    grSSL.store(juce::jmax(grSSL.load(), maxGrSSL));
     for (int k = 0; k < 3; ++k) densAct[k].store(densOn ? dGainDb[k] : 0.0f);
     grLA2A.store(juce::jmax(grLA2A.load(), maxGrLA));
     grDeess.store(juce::jmax(grDeess.load(), maxGrDeess));

@@ -1,8 +1,6 @@
 #include "PluginEditor.h"
 #include "OrvAssets.h"
 
-static const int kTabOrder[13] = { 0, 1, 2, 12, 3, 4, 5, 6, 7, 8, 9, 10, 11 };   // orden visual de las pestañas (12 = SSL COMP)
-
 using namespace orv;
 
 namespace
@@ -208,10 +206,7 @@ OhRightVoxAudioProcessorEditor::OhRightVoxAudioProcessorEditor(OhRightVoxAudioPr
       hpfSlopeB(p, "hpfSlope", juce::StringArray { "12", "24", "48" }, col::teal, false, 11.0f),
       lpfSlopeB(p, "lpfSlope", juce::StringArray { "12", "24", "48" }, col::teal, false, 11.0f),
       eqTypeB(p, "eqMidType", juce::StringArray { "BELL", "LOW SHELF", "HIGH SHELF" }, col::teal, false, 10.0f),
-      densSpeedB(p, "densSpeed", juce::StringArray { "FAST", "MED", "SLOW" }, col::magenta, false, 10.0f),
-      sslRatioB(p, "sslRatio", juce::StringArray { "2", "4", "10" }, col::teal, false, 12.0f),
-      sslAtkB(p, "sslAtk", juce::StringArray { "0.1", "0.3", "1", "3", "10", "30" }, col::teal, false, 12.0f),
-      sslRelB(p, "sslRel", juce::StringArray { "0.1", "0.3", "0.6", "1.2", "AUTO" }, col::teal, false, 12.0f)
+      densSpeedB(p, "densSpeed", juce::StringArray { "FAST", "MED", "SLOW" }, col::magenta, false, 10.0f)
 {
     setLookAndFeel(&lnf);
 
@@ -226,7 +221,6 @@ OhRightVoxAudioProcessorEditor::OhRightVoxAudioProcessorEditor(OhRightVoxAudioPr
     hqAttach = std::make_unique<juce::AudioProcessorValueTreeState::ButtonAttachment>(audioProcessor.parameters, "hq", hqBtn);
     bypassAllAttach = std::make_unique<juce::AudioProcessorValueTreeState::ButtonAttachment>(audioProcessor.parameters, "bypass", bypassAll);
     setupPower(c76On, col::teal);
-    setupPower(sslOn, col::teal);
     setupPower(densOn, col::magenta);
     setupPower(vtOn, col::amber);
     setupPower(laOn, col::teal);
@@ -453,24 +447,6 @@ OhRightVoxAudioProcessorEditor::OhRightVoxAudioProcessorEditor(OhRightVoxAudioPr
         }
     }
 
-    setupKnob(sslThr, sslThrLabel, "THRESHOLD", col::teal);
-    setupKnob(sslMakeup, sslMakeupLabel, "MAKEUP", col::teal);
-    setupKnob(sslMix, sslMixLabel, "MIX", col::teal);
-    for (auto [l, t] : { std::pair<juce::Label*, const char*>{ &sslRatioLabel, "RATIO" }, { &sslAtkLabel, "ATTACK (ms)" }, { &sslRelLabel, "RELEASE (s)" } })
-    {
-        l->setText(t, juce::dontSendNotification); l->setJustificationType(juce::Justification::centred);
-        l->setFont(font(11.0f, true)); l->setColour(juce::Label::textColourId, col::dim); addAndMakeVisible(*l);
-    }
-    addAndMakeVisible(vuSSL); addAndMakeVisible(sslRatioB); addAndMakeVisible(sslAtkB); addAndMakeVisible(sslRelB);
-    sslOnA = std::make_unique<juce::AudioProcessorValueTreeState::ButtonAttachment>(audioProcessor.parameters, "sslOn", sslOn);
-    sslThrA = std::make_unique<juce::AudioProcessorValueTreeState::SliderAttachment>(audioProcessor.parameters, "sslThr", sslThr);
-    sslMakeupA = std::make_unique<juce::AudioProcessorValueTreeState::SliderAttachment>(audioProcessor.parameters, "sslMakeup", sslMakeup);
-    sslMixA = std::make_unique<juce::AudioProcessorValueTreeState::SliderAttachment>(audioProcessor.parameters, "sslMix", sslMix);
-    sslThr.setTooltip(T("Desde qué volumen empieza a comprimir. Más bajo = comprime más."));
-    sslMakeup.setTooltip(T("Recupera el volumen que bajó el compresor."));
-    sslMix.setTooltip(T("100 % = compresión normal. Menos = compresión paralela (queda más dinámica)."));
-    sslRatioB.tips.add(T("Suave: 2 a 1.")); sslRatioB.tips.add(T("Medio: 4 a 1, el clásico para voces.")); sslRatioB.tips.add(T("Fuerte: 10 a 1, casi limita."));
-    sslOn.setTooltip(T("Prende o apaga el compresor SSL."));
     ratioLabel.setText("RATIO", juce::dontSendNotification);
     ratioLabel.setJustificationType(juce::Justification::centred);
     ratioLabel.setFont(font(11.0f, true));
@@ -590,9 +566,6 @@ OhRightVoxAudioProcessorEditor::OhRightVoxAudioProcessorEditor(OhRightVoxAudioPr
     fmt(gateThr, [](double v) { return juce::String(juce::roundToInt(v)) + " dB"; }, plain);
     fmt(gateRel, ms0, plain);
     fmt(gateAtk, [](double v) { return juce::String(v, 1) + " ms"; }, plain);
-    fmt(sslThr, dB1, plain);
-    fmt(sslMakeup, dB1, plain);
-    fmt(sslMix, [](double v) { return juce::String(juce::roundToInt(v)) + " %"; }, plain);
     fmt(c76In, [](double v) { return juce::String(juce::roundToInt(v)) + " %"; }, plain);
     fmt(c76Out, dB1, plain);
     fmt(c76Atk, [](double v) { return juce::String(v, 2) + " ms"; }, plain);
@@ -635,7 +608,7 @@ OhRightVoxAudioProcessorEditor::OhRightVoxAudioProcessorEditor(OhRightVoxAudioPr
     eqExpand.onClick = [this] { eqBig = ! eqBig; resized(); repaint(); };
     selectEqNode(2);
 
-    for (auto* b : { &sslOn, &gateBypass, &vtOn, &densOn, &c76On, &laOn, &deessOn, &pultOn, &delayOn, &reverbOn, &delaySync, &sfxOn })
+    for (auto* b : { &gateBypass, &vtOn, &densOn, &c76On, &laOn, &deessOn, &pultOn, &delayOn, &reverbOn, &delaySync, &sfxOn })
         b->onClick = [this] { refreshModuleLook(); repaint(); };
 
     // barra de presets
@@ -755,11 +728,9 @@ OhRightVoxAudioProcessorEditor::OhRightVoxAudioProcessorEditor(OhRightVoxAudioPr
         autoPage = std::make_unique<orv::AutoMixPage>(audioProcessor);
         autoPage->onApplied = [this] { syncPresetBox(); refreshModuleLook(); selectEqNode(selectedNode); repaint(); };
         addAndMakeVisible(*autoPage);
-        tabs.names = { "AUTO MIX", "GATE", "EQ", "SSL COMP", "DE-ESSER", "FET-76", "TUBE-1A", "DENSITY", "TUBE-5", "OPTO-2A", "SFX", "DELAY", "REVERB" };
-        tabs.isOn = [this](int d) {
-            const int i = kTabOrder[juce::jlimit(0, 12, d)];
+        tabs.names = { "AUTO MIX", "GATE", "EQ", "DE-ESSER", "FET-76", "TUBE-1A", "DENSITY", "TUBE-5", "OPTO-2A", "SFX", "DELAY", "REVERB" };
+        tabs.isOn = [this](int i) {
             switch (i) {
-                case 12: return sslOn.getToggleState();
                 case 0: return ! barBypassed();
                 case 1: return ! gateBypass.getToggleState();
                 case 2: return true;
@@ -774,7 +745,7 @@ OhRightVoxAudioProcessorEditor::OhRightVoxAudioProcessorEditor(OhRightVoxAudioPr
                 default: return reverbOn.getToggleState();
             }
         };
-        tabs.onSelect = [this](int d) { setTab(kTabOrder[juce::jlimit(0, 12, d)]); };
+        tabs.onSelect = [this](int i) { setTab(i); };
         addAndMakeVisible(tabs);
     }
     setSize(1788, 800);
@@ -1050,7 +1021,6 @@ void OhRightVoxAudioProcessorEditor::refreshModuleLook()
                                    &vtLoCutF, &vtLoBoostF, &vtMidF, &vtHiBoostF, &vtHiCutF });
     apply(densOn.getToggleState(), { &densAmt, &densAmtLabel, &densSpeedB });
     for (int i = 0; i < 10; ++i) apply(densOn.getToggleState(), { &dx[i], &dxL[i] });
-    apply(sslOn.getToggleState(), { &vuSSL, &sslThr, &sslThrLabel, &sslMakeup, &sslMakeupLabel, &sslMix, &sslMixLabel, &sslRatioB, &sslAtkB, &sslRelB, &sslRatioLabel, &sslAtkLabel, &sslRelLabel });
     apply(c76On.getToggleState(), { &vu1176, &c76In, &c76InLabel, &c76Out, &c76OutLabel, &c76Atk, &c76AtkLabel, &c76Rel, &c76RelLabel, &ratioButtons });
     {
         const bool sync = delaySync.getToggleState();   // en SYNC la perilla elige la nota; si no, milisegundos
@@ -1118,9 +1088,6 @@ void OhRightVoxAudioProcessorEditor::timerCallback()
     }
     const float g76 = audioProcessor.gr1176.exchange(0.0f);
     const float gLA = audioProcessor.grLA2A.exchange(0.0f);
-    const float gSS = audioProcessor.grSSL.exchange(0.0f);
-    grSSLShown = gSS > grSSLShown ? gSS : juce::jmax(gSS, grSSLShown - 0.8f);
-    vuSSL.setGr(grSSLShown);
     gr76Shown = g76 > gr76Shown ? g76 : juce::jmax(g76, gr76Shown - 1.0f);
     grLAShown = gLA > grLAShown ? gLA : juce::jmax(gLA, grLAShown - 0.5f);
 
@@ -1147,9 +1114,8 @@ void OhRightVoxAudioProcessorEditor::timerCallback()
 }
 
 
-static const int kTabOrderDummy = 0;
-static const char* const kTabTitle[13] = { "", "NOISE GATE", "PARAMETRIC EQ", "DE-ESSER", "FET-76", "TUBE-1A EQ", "DENSITY", "TUBE-5 EQ", "OPTO-2A", "SFX", "DELAY", "REVERB", "SSL COMP" };
-static const char* const kTabInfo[13] = {
+static const char* const kTabTitle[12] = { "", "NOISE GATE", "PARAMETRIC EQ", "DE-ESSER", "FET-76", "TUBE-1A EQ", "DENSITY", "TUBE-5 EQ", "OPTO-2A", "SFX", "DELAY", "REVERB" };
+static const char* const kTabInfo[12] = {
     "",
     "Corta el ruido de fondo y las respiraciones cuando no estás cantando. Si te come el final de las palabras, bajá THRESHOLD; si todavía se escucha ruido, subilo.",
     "Clic en un lugar vacío = punto nuevo (hasta 8).\nDoble clic en un punto = lo borra.\nRueda del mouse = ancho (Q).\nLos rombos de las puntas son LOW CUT y HIGH CUT (12, 24 o 48 dB por octava).\nClic derecho en un punto = escuchar solo esa zona.",
@@ -1161,8 +1127,7 @@ static const char* const kTabInfo[13] = {
     "Compresor suave y musical. PEAK REDUCTION decide cuánto comprime y GAIN recupera volumen. No lo pases de 2–4 dB de reducción.",
     "Doubler, chorus y otras capas para ensanchar la voz. Subí el MIX de cada capa de a poco.",
     "Eco filtrado: LOW CUT y HIGH CUT lo dejan detrás de la voz y DUCK lo baja mientras cantás.",
-    "Espacio. Elegí el tipo, ajustá SIZE y DECAY y subí el MIX. Filtrada y con DUCK queda limpia detrás de la voz.",
-    "Compresor de canal tipo SSL: pega y controla la voz con un golpe rápido. Probá 4:1, ATTACK 1 o 3 y RELEASE AUTO, y bajá THRESHOLD hasta ver 2–4 dB de reducción." };
+    "Espacio. Elegí el tipo, ajustá SIZE y DECAY y subí el MIX. Filtrada y con DUCK queda limpia detrás de la voz." };
 
 void OhRightVoxAudioProcessorEditor::paint(juce::Graphics& g)
 {
@@ -1215,7 +1180,6 @@ void OhRightVoxAudioProcessorEditor::paintCanvas(juce::Graphics& g)
         case 2: on = true; hasBtn = false; break;
         case 3: on = deessOn.getToggleState(); break;
         case 4: on = c76On.getToggleState(); break;
-        case 12: on = sslOn.getToggleState(); break;
         case 5: on = pultOn.getToggleState(); break;
         case 6: on = densOn.getToggleState(); break;
         case 7: on = vtOn.getToggleState(); break;
@@ -1231,7 +1195,7 @@ void OhRightVoxAudioProcessorEditor::paintCanvas(juce::Graphics& g)
         g.fillRect(m.getX() + 1, m.getY(), m.getWidth() - 2, 2);
     }
     // título (a la derecha del botón de encendido si lo hay) + subtítulo
-    static const char* const sub[13] = { "", "", "", "", "COMPRESSOR", "", "MULTIBAND", "VACUUM TUBE EQ", "COMPRESSOR", "", "", "", "CHANNEL COMPRESSOR" };
+    static const char* const sub[12] = { "", "", "", "", "COMPRESSOR", "", "MULTIBAND", "VACUUM TUBE EQ", "COMPRESSOR", "", "", "" };
     g.setColour(on ? col::text : col::off);
     g.setFont(font(18.0f, false).withExtraKerningFactor(0.16f));
     const int tx = m.getX() + (hasBtn ? 54 : 24);
@@ -1285,7 +1249,7 @@ void OhRightVoxAudioProcessorEditor::resized()
     // cada módulo ocupa TODA la pestaña; los que no están a la vista se estacionan fuera de pantalla
     auto at = [&](int t) { return juce::Rectangle<int>(curTab == t ? 0 : -20000, 0, cw, ch); };
     gateRect = at(1); eqRect = at(2); deessRect = at(3); fetRect = at(4); pultRect = at(5); densRect = at(6);
-    vtRect = at(7); sslRect = at(12); optoRect = at(8); sfxRect = at(9); delayRect = at(10); reverbRect = at(11);
+    vtRect = at(7); optoRect = at(8); sfxRect = at(9); delayRect = at(10); reverbRect = at(11);
     inputRect = {}; outputRect = {};
 
     scaleBox.setBounds(168, 10, 120, 32);
@@ -1371,26 +1335,6 @@ void OhRightVoxAudioProcessorEditor::resized()
         deessGraph.setBounds(bd.removeFromLeft(bd.getWidth() * 56 / 100));
         bd.removeFromLeft(PAD);
         knobs(centred(bd, 330), { { &deessAmountLabel, &deessAmount }, { &deessFreqLabel, &deessFreq } }, 250);
-    }
-
-    // SSL COMP: medidor grande + 3 perillas + botones RATIO / ATTACK / RELEASE
-    {
-        const auto m = sslRect;
-        sslOn.setBounds(m.getX() + 14, m.getY() + 10, 28, 28);
-        auto bd = body(m);
-        vuSSL.setBounds(bd.removeFromLeft(bd.getWidth() * 36 / 100));
-        bd.removeFromLeft(PAD * 2);
-        knobs(bd.removeFromTop(bd.getHeight() * 50 / 100), { { &sslThrLabel, &sslThr }, { &sslMakeupLabel, &sslMakeup }, { &sslMixLabel, &sslMix } }, 230);
-        bd.removeFromTop(14);
-        const int rowH = (bd.getHeight() - 20) / 3;
-        auto row = [&](juce::Label& l, juce::Component& b, int w) {
-            l.setBounds(bd.getX(), bd.getY(), bd.getWidth(), 16);
-            b.setBounds(bd.getX() + (bd.getWidth() - w) / 2, bd.getY() + 20, w, juce::jmin(52, rowH - 24));
-            bd.removeFromTop(rowH);
-        };
-        row(sslRatioLabel, sslRatioB, juce::jmin(bd.getWidth(), 420));
-        row(sslAtkLabel, sslAtkB, juce::jmin(bd.getWidth(), 600));
-        row(sslRelLabel, sslRelB, juce::jmin(bd.getWidth(), 600));
     }
 
     // FET-76: medidor grande + 4 perillas + ratio
@@ -1557,7 +1501,6 @@ juce::Rectangle<int> OhRightVoxAudioProcessorEditor::tabModuleRect(int tab) cons
         case 2: return eqRect;
         case 3: return deessRect;
         case 4: return fetRect;
-        case 12: return sslRect;
         case 5: return pultRect;
         case 6: return densRect;
         case 7: return vtRect;
@@ -1571,8 +1514,8 @@ juce::Rectangle<int> OhRightVoxAudioProcessorEditor::tabModuleRect(int tab) cons
 
 void OhRightVoxAudioProcessorEditor::setTab(int t)
 {
-    curTab = juce::jlimit(0, 12, t);
-    for (int d = 0; d < 13; ++d) if (kTabOrder[d] == curTab) tabs.selected = d;
+    curTab = juce::jlimit(0, 11, t);
+    tabs.selected = curTab;
     tabs.repaint();
     resized();
     repaint();

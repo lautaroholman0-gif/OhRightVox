@@ -86,7 +86,7 @@ public:
         doBtn.onClick = [this] { startListening(); };
         undoBtn.text = "DESHACER"; undoBtn.fontSize = 11.0f; undoBtn.kern = 0.15f;
         undoBtn.onClick = [this] { if (haveResult) { applyAB(0); abSeg.setSelected(0); } };
-        for (auto* c : std::initializer_list<juce::Component*>{ &styleSeg, &intenSeg, &abSeg, &doBtn, &undoBtn }) addAndMakeVisible(*c);
+        for (auto* c : std::initializer_list<juce::Component*>{ &intenSeg, &abSeg, &doBtn, &undoBtn }) addAndMakeVisible(*c);
         startTimerHz(30);
     }
     ~AutoMixPage() override
@@ -100,8 +100,7 @@ public:
         const int W = getWidth(), H = getHeight();
         leftW = W - 500;
         doBtn.setBounds(leftW / 2 - 120, H - 78, 240, 52);
-        styleSeg.setBounds(24, H - 70, 270, 36);
-        intenSeg.setBounds(leftW - 24 - 300, H - 70, 300, 36);
+        intenSeg.setBounds(24, H - 70, 300, 36);
         abSeg.setBounds(leftW + 32 + 84, H - 130, 250, 30);
         undoBtn.setBounds(W - 24 - 110, H - 130, 110, 30);
     }
@@ -119,21 +118,57 @@ public:
         g.drawText("VOICE ANALYZER", 20, 14, 300, 16, juce::Justification::centredLeft);
         g.drawText(juce::String::fromUTF8("RESULTADO DEL AN\xc3\x81LISIS"), leftW + 32, 14, 400, 16, juce::Justification::centredLeft);
 
-        // ---- anillo ----
+        // ---- anillo 3D con motion graphics ----
         const float cx = (float) leftW * 0.5f, cy = (float) (H - 130) * 0.5f + 20.0f;
         const float rIn = juce::jmin((float) leftW * 0.5f - 130.0f, (float) (H - 170) * 0.5f - 62.0f);
         const float t = (float) juce::Time::getMillisecondCounter() * 0.001f;
         const juce::Colour vio(0xff9061ff);
-        g.setColour(juce::Colour(0xff1d1d23)); g.drawEllipse(cx - rIn, cy - rIn, rIn * 2.0f, rIn * 2.0f, 1.0f);
-        g.setColour(juce::Colour(0xff17171c)); g.drawEllipse(cx - rIn * 0.82f, cy - rIn * 0.82f, rIn * 1.64f, rIn * 1.64f, 1.0f);
-        const float* shown = (haveResult && abSeg.selected == 1) ? resAfter : (haveResult ? resBefore : liveRing);
+        const float TAU = juce::MathConstants<float>::twoPi;
         const bool live = state == State::Listening;
-        if (liveLevel > 0.02f)   // aro que respira con el volumen de entrada
-        {
-            g.setColour(vio.withAlpha(0.10f + 0.35f * liveLevel));
-            const float pr = rIn * (0.80f + 0.07f * liveLevel);
-            g.drawEllipse(cx - pr, cy - pr, pr * 2.0f, pr * 2.0f, 1.5f + 2.5f * liveLevel);
+        const bool busy = state == State::Analyzing;
+        const float lvl = liveLevel;
+        const float spin = busy ? 2.4f : (live ? 0.9f : 0.35f + 0.5f * lvl);   // velocidad de giro de los elementos decorativos
+        const float* shown = (haveResult && abSeg.selected == 1) ? resAfter : (haveResult ? resBefore : liveRing);
+
+        {   // resplandor de fondo
+            juce::ColourGradient glow(vio.withAlpha(0.10f + 0.22f * lvl + (busy ? 0.12f : 0.0f)), cx, cy, juce::Colours::transparentBlack, cx, cy - rIn * 1.7f, true);
+            g.setGradientFill(glow);
+            g.fillEllipse(cx - rIn * 1.7f, cy - rIn * 1.7f, rIn * 3.4f, rIn * 3.4f);
         }
+        {   // esfera central con luz arriba a la izquierda (volumen 3D) que late con el audio
+            const float oR = rIn * (0.96f + 0.025f * lvl);
+            juce::ColourGradient sph(juce::Colour(0xff2b2540), cx - oR * 0.45f, cy - oR * 0.55f, juce::Colour(0xff09080d), cx + oR * 0.6f, cy + oR * 0.8f, true);
+            g.setGradientFill(sph);
+            g.fillEllipse(cx - oR, cy - oR, oR * 2.0f, oR * 2.0f);
+            juce::ColourGradient inner(vio.withAlpha(0.05f + 0.30f * lvl), cx, cy, juce::Colours::transparentBlack, cx, cy - oR, true);
+            g.setGradientFill(inner);
+            g.fillEllipse(cx - oR, cy - oR, oR * 2.0f, oR * 2.0f);
+            // reflejo de vidrio: mancha suave arriba a la izquierda
+            juce::ColourGradient gloss(juce::Colour(0x22ffffff), cx - oR * 0.38f, cy - oR * 0.55f, juce::Colours::transparentWhite, cx - oR * 0.38f, cy - oR * 0.55f + oR * 0.55f, true);
+            g.setGradientFill(gloss);
+            g.fillEllipse(cx - oR * 0.38f - oR * 0.55f, cy - oR * 0.55f - oR * 0.55f, oR * 1.1f, oR * 1.1f);
+            // borde: luz violeta arriba, sombra abajo
+            juce::ColourGradient rim(vio.withAlpha(0.65f), cx - oR, cy - oR, juce::Colour(0xff17171c), cx + oR, cy + oR, false);
+            g.setGradientFill(rim);
+            g.drawEllipse(cx - oR, cy - oR, oR * 2.0f, oR * 2.0f, 1.6f);
+        }
+        // arcos giratorios (profundidad: 3 capas a distintas velocidades y sentidos)
+        for (int k = 0; k < 3; ++k)
+        {
+            const float rr = rIn * (0.90f - 0.13f * (float) k);
+            const float dir = (k % 2 == 0) ? 1.0f : -1.0f;
+            const float base = t * spin * dir * (1.0f + 0.5f * (float) k);
+            for (int s = 0; s < 3; ++s)
+            {
+                const float a0 = base + (float) s * TAU / 3.0f;
+                juce::Path arc; arc.addCentredArc(cx, cy, rr, rr, 0.0f, a0, a0 + 0.9f - 0.2f * (float) k, true);
+                g.setColour(vio.withAlpha((0.55f - 0.14f * (float) k) * (0.6f + 0.6f * lvl)));
+                g.strokePath(arc, juce::PathStrokeType(2.4f - 0.5f * (float) k, juce::PathStrokeType::curved, juce::PathStrokeType::rounded));
+            }
+            g.setColour(juce::Colour(0xff1d1d23)); g.drawEllipse(cx - rr, cy - rr, rr * 2.0f, rr * 2.0f, 0.8f);
+        }
+        // barras del espectro: brillan donde pasa el barrido, las de abajo (cerca) más fuertes que las de arriba (lejos)
+        const float sweep = std::fmod(t * (busy ? 3.2f : 0.9f), TAU);
         for (int i = 0; i < 72; ++i)
         {
             float v;
@@ -141,13 +176,35 @@ public:
             else if (state == State::Analyzing) v = 0.32f + 0.30f * std::max(0.0f, std::sin(t * 5.0f - (float) i * 0.18f));
             else if (state == State::Listening) v = 0.06f + 0.9f * liveShown[i];
             else v = liveLevel > 0.03f ? 0.5f * shown[i] + 0.5f * (0.06f + 0.9f * liveShown[i]) : shown[i];
-            const float a = juce::MathConstants<float>::twoPi * ((float) i / 72.0f) - juce::MathConstants<float>::halfPi;
-            const float len = 6.0f + v * (rIn * 0.42f);
-            const float x0 = cx + std::cos(a) * (rIn + 6.0f), y0 = cy + std::sin(a) * (rIn + 6.0f);
-            const float x1 = cx + std::cos(a) * (rIn + 6.0f + len), y1 = cy + std::sin(a) * (rIn + 6.0f + len);
+            const float a = TAU * ((float) i / 72.0f) - juce::MathConstants<float>::halfPi;
+            const float depth = 0.5f + 0.5f * std::sin(a + juce::MathConstants<float>::halfPi);   // 0 arriba (lejos) .. 1 abajo (cerca)
+            const float d = std::fmod(std::abs(a + juce::MathConstants<float>::halfPi - sweep) + TAU, TAU);
+            const float hit = std::exp(-juce::jmin(d, TAU - d) * 3.0f);   // pulso del barrido
+            const float len = 6.0f + v * (rIn * 0.46f) * (0.85f + 0.2f * depth);
+            const float r0 = rIn + 8.0f;
+            const float x0 = cx + std::cos(a) * r0, y0 = cy + std::sin(a) * r0;
+            const float x1 = cx + std::cos(a) * (r0 + len), y1 = cy + std::sin(a) * (r0 + len);
             const bool hi = v > 0.62f;
-            g.setColour(hi ? vio.withAlpha(0.95f) : juce::Colour(0xff8a8a94).withAlpha(0.35f + 0.5f * v));
-            g.drawLine(x0, y0, x1, y1, 2.6f);
+            const juce::Colour base = hi ? vio : juce::Colour(0xff9a9aa6);
+            const float al = juce::jlimit(0.0f, 1.0f, (0.30f + 0.50f * v) * (0.55f + 0.45f * depth) + 0.5f * hit);
+            g.setColour(base.withAlpha(al * 0.22f));
+            g.drawLine(x0, y0, x1, y1, 6.5f + 2.0f * depth);   // halo
+            g.setColour(base.interpolatedWith(juce::Colours::white, 0.55f * hit).withAlpha(al));
+            g.drawLine(x0, y0, x1, y1, 2.0f + 1.4f * depth);
+            // punta brillante
+            g.setColour(juce::Colours::white.withAlpha(al * (hi ? 0.9f : 0.35f)));
+            g.fillEllipse(x1 - 1.6f, y1 - 1.6f, 3.2f, 3.2f);
+        }
+        // partículas en órbita (más rápidas y numerosas con el volumen)
+        for (int k = 0; k < 28; ++k)
+        {
+            const float sp = 0.10f + 0.07f * (float) (k % 5);
+            const float a = (float) k * 2.399963f + t * (sp + 0.25f * lvl + (busy ? 0.6f : 0.0f)) * (k % 2 ? 1.0f : -1.0f);
+            const float rr = rIn * (1.30f + 0.26f * (float) ((k * 7) % 10) / 10.0f) + 6.0f * std::sin(t * 1.3f + (float) k);
+            const float sz = 1.2f + 1.8f * (float) ((k * 3) % 4) / 3.0f + 2.0f * lvl;
+            const float dep = 0.5f + 0.5f * std::sin(a);
+            g.setColour(vio.withAlpha(0.15f + 0.45f * dep * (0.4f + lvl)));
+            g.fillEllipse(cx + std::cos(a) * rr - sz, cy + std::sin(a) * rr * 0.96f - sz, sz * 2.0f, sz * 2.0f);
         }
         // centro
         juce::String big = "--", small = "VOICE SCORE", status;
@@ -182,8 +239,7 @@ public:
         }
 
         g.setColour(col::dim); g.setFont(font(10.0f, false).withExtraKerningFactor(0.2f));
-        g.drawText(juce::String::fromUTF8("ESTILO OBJETIVO"), 28, H - 92, 200, 14, juce::Justification::centredLeft);
-        g.drawText(juce::String::fromUTF8("INTENSIDAD"), leftW - 24 - 300, H - 92, 200, 14, juce::Justification::centredLeft);
+        g.drawText(juce::String::fromUTF8("INTENSIDAD"), 28, H - 92, 200, 14, juce::Justification::centredLeft);
 
         // ---- resultados ----
         const int x0 = leftW + 32, x1 = W - 32;
@@ -333,7 +389,7 @@ private:
                 proc.capState.store(0);
                 state = State::Analyzing; progress = 0.0f;
                 doBtn.text = "ANALIZANDO"; doBtn.repaint();
-                worker = std::make_unique<Worker>(*this, std::move(cap), proc.getSampleRate(), proc.parameters.getRawParameterValue("inGain")->load(), styleSeg.selected, intenSeg.selected);
+                worker = std::make_unique<Worker>(*this, std::move(cap), proc.getSampleRate(), proc.parameters.getRawParameterValue("inGain")->load(), 0, intenSeg.selected);
                 worker->startThread();
             }
             else if (stall > 6.0f && captured < 0.05f)

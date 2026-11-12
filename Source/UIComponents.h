@@ -439,7 +439,7 @@ namespace orv
     };
 
     //==========================================================================
-    // Medidor estéreo vertical. Con showZone dibuja la zona óptima para grabar voces (-18 a -12 dB).
+    // Medidor estéreo vertical. Con showZone dibuja la zona óptima para grabar voces (-18 a -6 dB, picos).
     class StereoMeter : public juce::Component, public juce::SettableTooltipClient
     {
     public:
@@ -481,7 +481,7 @@ namespace orv
 
             if (showZone)
             {
-                const float yA = yOf (-12.0f, top, h), yB = yOf (-18.0f, top, h);
+                const float yA = yOf (-6.0f, top, h), yB = yOf (-18.0f, top, h);
                 const auto zone = juce::Rectangle<float> (x0 - 3.0f, yA, barW * 2.0f + gap + 6.0f, yB - yA);
                 g.setColour (col::green.withAlpha (0.14f));
                 g.fillRoundedRectangle (zone, 3.0f);
@@ -489,7 +489,7 @@ namespace orv
                 g.drawRoundedRectangle (zone, 3.0f, 1.2f);
                 g.setFont (font (8.5f, true));
                 g.setColour (col::green);
-                g.drawFittedText ("OPTIMAL\nVOCAL\nZONE\n-18 to\n-12 dB",
+                g.drawFittedText ("OPTIMAL\nVOCAL\nZONE\n-18 to\n-6 dB",
                                   juce::Rectangle<float> (zone.getRight() + 3.0f, yA - 2.0f, b.getRight() - zone.getRight() - 3.0f, 58.0f).toNearestInt(),
                                   juce::Justification::topLeft, 5, 0.9f);
             }
