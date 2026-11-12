@@ -91,7 +91,7 @@ inline Analysis analyse(const float* x, int n, double sr)
     // sibilancia: cuánto sobresalen los frames más sibilantes respecto de la mediana
     std::sort(sibFrames.begin(), sibFrames.end(), [](auto& p, auto& q) { return p.first < q.first; });
     const float med = sibFrames[sibFrames.size() / 2].first;
-    const size_t top = juce::jmax<size_t>(1, sibFrames.size() / 10);
+    const size_t top = std::max<size_t>(1, sibFrames.size() / 10);
     float topMean = 0.0f;
     for (size_t i = sibFrames.size() - top; i < sibFrames.size(); ++i)
     {
