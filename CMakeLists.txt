@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.22)
-project(OhRightVox VERSION 0.2.0)
+project(OhRightVox VERSION 0.3.3)
 
 # JUCE se descarga solo al compilar; no hace falta Projucer.
 include(FetchContent)
@@ -22,7 +22,7 @@ juce_add_plugin(OhRightVox
     NEEDS_MIDI_INPUT FALSE
     NEEDS_MIDI_OUTPUT FALSE
     IS_MIDI_EFFECT FALSE
-    EDITOR_WANTS_KEYBOARD_FOCUS FALSE
+    EDITOR_WANTS_KEYBOARD_FOCUS TRUE
     COPY_PLUGIN_AFTER_BUILD TRUE
 )
 
@@ -35,6 +35,9 @@ target_sources(OhRightVox PRIVATE
     Source/PluginProcessor.cpp
     Source/PluginEditor.cpp
 )
+if(APPLE)
+  target_sources(OhRightVox PRIVATE Source/OrvMac.mm)
+endif()
 target_compile_features(OhRightVox PRIVATE cxx_std_17)
 target_compile_definitions(OhRightVox PUBLIC
     JUCE_WEB_BROWSER=0
@@ -49,3 +52,16 @@ target_link_libraries(OhRightVox PRIVATE
            juce::juce_recommended_lto_flags
            juce::juce_recommended_warning_flags
 )
+
+if(ORV_TESTS)
+  add_executable(orv_render tests/render.cpp)
+  target_compile_definitions(orv_render PRIVATE $<TARGET_PROPERTY:OhRightVox,COMPILE_DEFINITIONS>)
+  target_include_directories(orv_render PRIVATE $<TARGET_PROPERTY:OhRightVox,INCLUDE_DIRECTORIES>)
+  target_compile_features(orv_render PRIVATE cxx_std_17)
+  target_link_libraries(orv_render PRIVATE OhRightVox)
+  add_executable(orv_snap tests/snap.cpp)
+  target_compile_definitions(orv_snap PRIVATE $<TARGET_PROPERTY:OhRightVox,COMPILE_DEFINITIONS>)
+  target_include_directories(orv_snap PRIVATE $<TARGET_PROPERTY:OhRightVox,INCLUDE_DIRECTORIES>)
+  target_compile_features(orv_snap PRIVATE cxx_std_17)
+  target_link_libraries(orv_snap PRIVATE OhRightVox)
+endif()
