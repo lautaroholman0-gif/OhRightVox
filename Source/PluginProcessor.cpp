@@ -17,6 +17,53 @@ OhRightVoxAudioProcessor::OhRightVoxAudioProcessor()
         .withOutput("Output", juce::AudioChannelSet::stereo(), true)),
       parameters(*this, nullptr, "PARAMETERS", createParameterLayout())
 {
+    setChain({});   // orden por defecto
+}
+
+const char* OhRightVoxAudioProcessor::moduleName(int id)
+{
+    static const char* n[M_COUNT] = { "PRE-73", "EQ", "BUS-4K", "DE-ESSER", "FET-76", "TUBE-1A", "MULTI", "TUBE-5", "OPTO-2A", "VARI-MU", "AIR", "RESO" };
+    return (id >= 0 && id < M_COUNT) ? n[id] : "";
+}
+
+const char* OhRightVoxAudioProcessor::moduleOnParam(int id)
+{
+    static const char* n[M_COUNT] = { "preOn", nullptr, "busOn", "deessOn", "c76On", "pultOn", "densOn", "vtOn", "laOn", "vmOn", "airOn", "resoOn" };
+    return (id >= 0 && id < M_COUNT) ? n[id] : nullptr;
+}
+
+juce::Array<int> OhRightVoxAudioProcessor::getChain() const
+{
+    juce::Array<int> a;
+    const int n = chainLen.load();
+    for (int i = 0; i < n; ++i) a.add(chainAtom[(size_t) i].load());
+    return a;
+}
+
+void OhRightVoxAudioProcessor::setChain(const juce::Array<int>& order)
+{
+    juce::Array<int> o;
+    for (int v : order) if (v >= 0 && v < M_COUNT && ! o.contains(v)) o.add(v);
+    if (order.isEmpty())
+        o = { M_PRE, M_EQ, M_BUS, M_DEESS, M_FET, M_PULT, M_DENS, M_VT, M_LA, M_VM, M_AIR, M_RESO };
+    juce::StringArray sa;
+    for (int i = 0; i < o.size() && i < 16; ++i) { chainAtom[(size_t) i].store(o[i]); sa.add(juce::String(o[i])); }
+    chainLen.store(juce::jmin(16, o.size()));
+    parameters.state.setProperty("chain", sa.joinIntoString(","), nullptr);
+}
+
+void OhRightVoxAudioProcessor::syncChainFromState()
+{
+    const auto str = parameters.state.getProperty("chain").toString();
+    juce::Array<int> o;
+    if (str.isNotEmpty())
+    {
+        juce::StringArray sa; sa.addTokens(str, ",", "");
+        for (auto& t : sa) o.add(t.getIntValue());
+    }
+    else o = { M_EQ, M_DEESS, M_FET, M_PULT, M_DENS, M_VT, M_LA };   // proyectos viejos: la cadena de antes
+    if (o.isEmpty()) o.add(M_EQ);
+    setChain(o);
 }
 
 juce::AudioProcessorValueTreeState::ParameterLayout OhRightVoxAudioProcessor::createParameterLayout()
@@ -179,6 +226,62 @@ juce::AudioProcessorValueTreeState::ParameterLayout OhRightVoxAudioProcessor::cr
     layout.add(std::make_unique<APF>("vtIn", "Tube-5 Input Level", juce::NormalisableRange<float>(-9.0f, 9.0f, 0.1f), 0.0f));
     layout.add(std::make_unique<APF>("delayDuck", "Delay Duck", juce::NormalisableRange<float>(0.0f, 100.0f, 0.1f), 0.0f));
     layout.add(std::make_unique<APB>("bypass", "Bypass", false));
+
+    // ===== v33: módulos nuevos =====
+    // PRE-73 (estilo Neve 1073): ganancia por pasos MIC / LINE, HPF por pasos, EQ de 3 bandas
+    layout.add(std::make_unique<APB>("preOn", "PRE-73 On", true));
+    layout.add(std::make_unique<APC>("preSrc", "PRE-73 Input", juce::StringArray { "MIC", "LINE" }, 1));
+    layout.add(std::make_unique<APC>("preMic", "PRE-73 Mic Gain", juce::StringArray { "-80", "-75", "-70", "-65", "-60", "-55", "-50", "-45", "-40", "-35", "-30", "-25", "-20" }, 6));
+    layout.add(std::make_unique<APC>("preLine", "PRE-73 Line Gain", juce::StringArray { "-20", "-15", "-10", "-5", "0", "+5", "+10" }, 4));
+    layout.add(std::make_unique<APC>("preHpf", "PRE-73 HPF", juce::StringArray { "OFF", "50", "80", "160", "300" }, 0));
+    layout.add(std::make_unique<APF>("preHf", "PRE-73 HF 12k", juce::NormalisableRange<float>(-16.0f, 16.0f, 0.1f), 0.0f));
+    layout.add(std::make_unique<APC>("preMidF", "PRE-73 Mid Freq", juce::StringArray { "OFF", "360", "700", "1.6k", "3.2k", "4.8k", "7.2k" }, 4));
+    layout.add(std::make_unique<APF>("preMid", "PRE-73 Mid Gain", juce::NormalisableRange<float>(-18.0f, 18.0f, 0.1f), 0.0f));
+    layout.add(std::make_unique<APC>("preLfF", "PRE-73 LF Freq", juce::StringArray { "OFF", "35", "60", "110", "220" }, 3));
+    layout.add(std::make_unique<APF>("preLf", "PRE-73 LF Gain", juce::NormalisableRange<float>(-16.0f, 16.0f, 0.1f), 0.0f));
+    layout.add(std::make_unique<APB>("preEq", "PRE-73 EQ In", true));
+    layout.add(std::make_unique<APB>("prePhase", "PRE-73 Phase", false));
+    layout.add(std::make_unique<APB>("prePad", "PRE-73 Pad", false));
+    layout.add(std::make_unique<APF>("preOut", "PRE-73 Output", juce::NormalisableRange<float>(-24.0f, 10.0f, 0.1f), 0.0f));
+
+    // BUS-4K (estilo SSL 4000): EQ de 4 bandas + compresor
+    layout.add(std::make_unique<APB>("busOn", "BUS-4K On", false));
+    layout.add(std::make_unique<APF>("busHf", "BUS-4K HF Gain", juce::NormalisableRange<float>(-15.0f, 15.0f, 0.1f), 0.0f));
+    layout.add(std::make_unique<APF>("busHfF", "BUS-4K HF Freq", logRange(1500.0f, 16000.0f), 8000.0f));
+    layout.add(std::make_unique<APF>("busHmf", "BUS-4K HMF Gain", juce::NormalisableRange<float>(-15.0f, 15.0f, 0.1f), 0.0f));
+    layout.add(std::make_unique<APF>("busHmfF", "BUS-4K HMF Freq", logRange(600.0f, 7000.0f), 2500.0f));
+    layout.add(std::make_unique<APF>("busHmfQ", "BUS-4K HMF Q", logRange(0.4f, 4.0f), 1.0f));
+    layout.add(std::make_unique<APF>("busLmf", "BUS-4K LMF Gain", juce::NormalisableRange<float>(-15.0f, 15.0f, 0.1f), 0.0f));
+    layout.add(std::make_unique<APF>("busLmfF", "BUS-4K LMF Freq", logRange(200.0f, 2500.0f), 400.0f));
+    layout.add(std::make_unique<APF>("busLmfQ", "BUS-4K LMF Q", logRange(0.4f, 4.0f), 1.0f));
+    layout.add(std::make_unique<APF>("busLf", "BUS-4K LF Gain", juce::NormalisableRange<float>(-15.0f, 15.0f, 0.1f), 0.0f));
+    layout.add(std::make_unique<APF>("busLfF", "BUS-4K LF Freq", logRange(30.0f, 450.0f), 100.0f));
+    layout.add(std::make_unique<APF>("busRatio", "BUS-4K Ratio", juce::NormalisableRange<float>(1.0f, 20.0f, 0.1f, 0.4f), 1.0f));
+    layout.add(std::make_unique<APF>("busThr", "BUS-4K Threshold", juce::NormalisableRange<float>(-20.0f, 10.0f, 0.1f), 10.0f));
+    layout.add(std::make_unique<APF>("busRel", "BUS-4K Release", logRange(0.1f, 4.0f), 0.3f));
+    layout.add(std::make_unique<APB>("busFast", "BUS-4K Fast Attack", true));
+    layout.add(std::make_unique<APF>("busOut", "BUS-4K Output", juce::NormalisableRange<float>(-12.0f, 12.0f, 0.1f), 0.0f));
+
+    // VARI-MU (estilo Fairchild 670)
+    layout.add(std::make_unique<APB>("vmOn", "VARI-MU On", false));
+    layout.add(std::make_unique<APF>("vmIn", "VARI-MU Input", juce::NormalisableRange<float>(0.0f, 10.0f, 0.01f), 5.0f));
+    layout.add(std::make_unique<APF>("vmThr", "VARI-MU Threshold", juce::NormalisableRange<float>(0.0f, 10.0f, 0.01f), 3.0f));
+    layout.add(std::make_unique<APC>("vmTc", "VARI-MU Time Constant", juce::StringArray { "1", "2", "3", "4", "5", "6" }, 2));
+    layout.add(std::make_unique<APF>("vmDc", "VARI-MU DC Threshold", juce::NormalisableRange<float>(0.0f, 10.0f, 0.01f), 5.0f));
+    layout.add(std::make_unique<APF>("vmOut", "VARI-MU Output", juce::NormalisableRange<float>(-12.0f, 12.0f, 0.1f), 0.0f));
+
+    // AIR (estilo Fresh Air)
+    layout.add(std::make_unique<APB>("airOn", "AIR On", false));
+    layout.add(std::make_unique<APF>("airMid", "AIR Mid Air", juce::NormalisableRange<float>(0.0f, 100.0f, 0.1f), 0.0f));
+    layout.add(std::make_unique<APF>("airHigh", "AIR High Air", juce::NormalisableRange<float>(0.0f, 100.0f, 0.1f), 0.0f));
+    layout.add(std::make_unique<APF>("airTrim", "AIR Trim", juce::NormalisableRange<float>(-12.0f, 12.0f, 0.1f), 0.0f));
+
+    // RESO (estilo soothe)
+    layout.add(std::make_unique<APB>("resoOn", "RESO On", false));
+    layout.add(std::make_unique<APF>("resoDepth", "RESO Depth", juce::NormalisableRange<float>(0.0f, 10.0f, 0.01f), 4.0f));
+    layout.add(std::make_unique<APF>("resoSharp", "RESO Sharpness", juce::NormalisableRange<float>(0.0f, 10.0f, 0.01f), 4.5f));
+    layout.add(std::make_unique<APF>("resoSel", "RESO Selectivity", juce::NormalisableRange<float>(0.0f, 10.0f, 0.01f), 3.5f));
+    layout.add(std::make_unique<APF>("resoMix", "RESO Mix", juce::NormalisableRange<float>(0.0f, 100.0f, 0.1f), 100.0f));
     return layout;
 }
 
@@ -246,6 +349,26 @@ void OhRightVoxAudioProcessor::prepareToPlay(double sampleRate, int samplesPerBl
     dTimeSm = -1.0f; dWetSm = 0.0f; dNormSm = 1.0f; dFbSm = 0.0f;
     for (auto& e : dEq) for (auto& v : e) v = 0.0f;
     for (int c = 0; c < 2; ++c) { revLo[c].reset(); revHi[c].reset(); }
+    for (int c = 0; c < 2; ++c)
+    {
+        preHp[c][0].reset(); preHp[c][1].reset(); preLf[c].reset(); preMid[c].reset(); preHf[c].reset();
+        adaaPre[c].reset(); osPre[c] = {}; preDc[c] = 0.0f;
+        for (auto& f : busF[c]) f.reset();
+        adaaVm[c].reset(); airMidF[c].reset(); airHiF[c].reset(); adaaAir[c][0].reset(); adaaAir[c][1].reset();
+        for (auto& f : resoBp[c]) f.reset();
+    }
+    for (auto& v : preCache) v = -1.0e9f;
+    for (auto& v : busCache) v = -1.0e9f;
+    busEnv = busGr = 0.0f; vmEnv = vmGr = vmGrSlow = vmGrSlow2 = 0.0f; airEnvM = airEnvH = 0.0f;
+    for (int k = 0; k < resoN; ++k) { resoEnv[k] = 0.0f; resoGr[k] = 0.0f; }
+    resoRef = 0.0f; resoCache[0] = resoCache[1] = -1.0f;
+    {
+        using C = juce::dsp::IIR::Coefficients<float>;
+        const float nyq = (float) (0.45 * sampleRate);
+        auto cm = C::makeHighPass(sampleRate, juce::jmin(4500.0f, nyq), 0.7071f);
+        auto ch = C::makeHighPass(sampleRate, juce::jmin(10000.0f, nyq), 0.7071f);
+        for (int c = 0; c < 2; ++c) { *airMidF[c].coefficients = *cm; *airHiF[c].coefficients = *ch; }
+    }
 }
 
 void OhRightVoxAudioProcessor::releaseResources() {}
@@ -575,6 +698,98 @@ void OhRightVoxAudioProcessor::processBlock(juce::AudioBuffer<float>& buffer, ju
     const float kFast = 1.0f - std::exp(-1.0f / (0.02f * sr));   // suavizado de MIX y FEEDBACK (20 ms)
     const float kTime = 1.0f - std::exp(-1.0f / (0.08f * sr));   // suavizado del tiempo (80 ms)
 
+    // ===== v33: cadena modular y módulos nuevos =====
+    int chainLocal[16]; const int chN = juce::jmin(16, chainLen.load());
+    for (int i = 0; i < chN; ++i) chainLocal[i] = chainAtom[(size_t) i].load();
+    float maxGrBus = 0.0f, maxGrVm = 0.0f, maxGrReso = 0.0f;
+    using CC = juce::dsp::IIR::Coefficients<float>;
+    const float nyqF = 0.45f * sr;
+    auto dbg = [](float db) { return juce::Decibels::decibelsToGain(db); };
+    // PRE-73
+    const bool preOnP = P("preOn") > 0.5f, prePhaseP = P("prePhase") > 0.5f, preEqP = P("preEq") > 0.5f;
+    const int preHpfIdx = juce::roundToInt(P("preHpf")), preMidIdx = juce::roundToInt(P("preMidF")), preLfIdx = juce::roundToInt(P("preLfF"));
+    float preDriveDb = juce::roundToInt(P("preSrc")) == 0 ? 14.0f - 2.0f * (float) juce::roundToInt(P("preMic"))
+                                                          : -14.0f + 3.0f * (float) juce::roundToInt(P("preLine"));
+    if (P("prePad") > 0.5f) preDriveDb -= 10.0f;
+    const float preK = juce::jlimit(0.05f, 8.0f, dbg(preDriveDb) * 0.9f);
+    const float preOutG = dbg(P("preOut"));
+    preDriveMeter.store(preDriveDb);
+    if (preOnP)
+    {
+        static const float hpfF[5] = { 0.0f, 50.0f, 80.0f, 160.0f, 300.0f };
+        static const float midF[7] = { 0.0f, 360.0f, 700.0f, 1600.0f, 3200.0f, 4800.0f, 7200.0f };
+        static const float lfF[5] = { 0.0f, 35.0f, 60.0f, 110.0f, 220.0f };
+        const float pv[8] = { (float) preHpfIdx, (float) preMidIdx, (float) preLfIdx, P("preHf"), P("preMid"), P("preLf"), 0.0f, 0.0f };
+        bool ch = false; for (int i = 0; i < 8; ++i) if (std::abs(pv[i] - preCache[i]) > 1.0e-5f) ch = true;
+        if (ch)
+        {
+            for (int i = 0; i < 8; ++i) preCache[i] = pv[i];
+            const double srd = currentSampleRate;
+            auto h1 = CC::makeHighPass(srd, juce::jmax(20.0f, hpfF[juce::jlimit(0, 4, preHpfIdx)]), 0.7071f);
+            auto h2 = CC::makeFirstOrderHighPass(srd, juce::jmax(20.0f, hpfF[juce::jlimit(0, 4, preHpfIdx)]));
+            auto lf = CC::makeLowShelf(srd, juce::jmax(20.0f, lfF[juce::jlimit(0, 4, preLfIdx)]), 0.6f, dbg(pv[5]));
+            auto md = orvdsp::peakMatched(srd, juce::jmin(nyqF, juce::jmax(100.0f, midF[juce::jlimit(0, 6, preMidIdx)])), 1.2f, dbg(pv[4]));
+            auto hf = CC::makeHighShelf(srd, juce::jmin(nyqF, 12000.0f), 0.65f, dbg(pv[3]));
+            for (int c = 0; c < 2; ++c) { *preHp[c][0].coefficients = *h1; *preHp[c][1].coefficients = *h2; *preLf[c].coefficients = *lf; *preMid[c].coefficients = *md; *preHf[c].coefficients = *hf; }
+        }
+    }
+    // BUS-4K
+    const bool busOnP = P("busOn") > 0.5f;
+    const float busRatioP = P("busRatio"), busThrP = P("busThr"), busOutG = dbg(P("busOut"));
+    const float busDet = std::exp(-1.0f / (0.005f * sr));
+    const float busAtk = std::exp(-1.0f / ((P("busFast") > 0.5f ? 0.001f : 0.010f) * sr));
+    const float busRelC = std::exp(-1.0f / (P("busRel") * sr));
+    if (busOnP)
+    {
+        const float bv[10] = { P("busLf"), P("busLfF"), P("busLmf"), P("busLmfF"), P("busLmfQ"), P("busHmf"), P("busHmfF"), P("busHmfQ"), P("busHf"), P("busHfF") };
+        bool ch = false; for (int i = 0; i < 10; ++i) if (std::abs(bv[i] - busCache[i]) > 1.0e-5f) ch = true;
+        if (ch)
+        {
+            for (int i = 0; i < 10; ++i) busCache[i] = bv[i];
+            const double srd = currentSampleRate;
+            CC::Ptr cs[4] = { CC::makeLowShelf(srd, bv[1], 0.7f, dbg(bv[0])),
+                              orvdsp::peakMatched(srd, bv[3], bv[4], dbg(bv[2])),
+                              orvdsp::peakMatched(srd, juce::jmin(nyqF, bv[6]), bv[7], dbg(bv[5])),
+                              CC::makeHighShelf(srd, juce::jmin(nyqF, bv[9]), 0.7f, dbg(bv[8])) };
+            for (int c = 0; c < 2; ++c) for (int k = 0; k < 4; ++k) *busF[c][k].coefficients = *cs[k];
+        }
+    }
+    // VARI-MU
+    const bool vmOnP = P("vmOn") > 0.5f;
+    const float vmInG = dbg((P("vmIn") - 5.0f) * 1.2f);
+    const float vmOutG = dbg(P("vmOut")) / juce::jmax(0.1f, vmInG);
+    const float vmThrDb = -P("vmThr") * 2.4f;
+    const float vmKnee = 4.0f + P("vmDc") * 1.6f;
+    const int vmTc = juce::jlimit(0, 5, juce::roundToInt(P("vmTc")));
+    static const float tcAtk[6] = { 0.0002f, 0.0002f, 0.0004f, 0.0004f, 0.0004f, 0.0002f };
+    static const float tcRelF[6] = { 0.3f, 0.8f, 2.0f, 5.0f, 2.0f, 0.3f };
+    static const float tcRelS[6] = { 0.3f, 0.8f, 2.0f, 5.0f, 10.0f, 25.0f };
+    const bool vmProgram = vmTc >= 4;
+    const float vmAtk = std::exp(-1.0f / (juce::jmax(0.002f, tcAtk[vmTc] * 10.0f) * sr));   // el detector RMS ya suaviza
+    const float vmAtkSlow = std::exp(-1.0f / (0.4f * sr));
+    const float vmRelF = std::exp(-1.0f / (tcRelF[vmTc] * sr));
+    const float vmRelS = std::exp(-1.0f / (tcRelS[vmTc] * sr));
+    const float vmDetK = 1.0f - std::exp(-1.0f / (0.008f * sr));
+    // AIR
+    const bool airOnP = P("airOn") > 0.5f;
+    const float airMidA = P("airMid") * 0.01f, airHighA = P("airHigh") * 0.01f, airTrimG = dbg(P("airTrim"));
+    const float airRel = std::exp(-1.0f / (0.06f * sr));
+    // RESO
+    const bool resoOnP = P("resoOn") > 0.5f;
+    const float resoDepthK = P("resoDepth") * 0.15f, resoThrDb = 2.0f + P("resoSel") * 0.9f, resoMixK = P("resoMix") * 0.01f;
+    const float resoAtk = std::exp(-1.0f / (0.002f * sr)), resoRel = std::exp(-1.0f / (0.05f * sr));
+    if (resoOnP && std::abs(P("resoSharp") - resoCache[0]) > 1.0e-4f)
+    {
+        resoCache[0] = P("resoSharp");
+        static const float rf[resoN] = { 1000.0f, 1600.0f, 2500.0f, 3500.0f, 5000.0f, 7000.0f, 9500.0f };
+        const float q = 1.5f + resoCache[0] * 0.9f;
+        for (int k = 0; k < resoN; ++k)
+        {
+            auto cb = CC::makeBandPass(currentSampleRate, juce::jmin(nyqF, rf[k]), q);
+            for (int c = 0; c < 2; ++c) *resoBp[c][k].coefficients = *cb;
+        }
+    }
+
     uint32_t specW = spectrumWrite.load(std::memory_order_relaxed);
     float* data[2] = { buffer.getWritePointer(0), numCh > 1 ? buffer.getWritePointer(1) : nullptr };
     float maxGr1176 = 0.0f, maxGrLA = 0.0f, maxGrDeess = 0.0f;
@@ -618,189 +833,343 @@ void OhRightVoxAudioProcessor::processBlock(juce::AudioBuffer<float>& buffer, ju
         }
         else gateGain = 1.0f;
 
-        // EQ
-        if (soloIdx >= 0)
-            for (int c = 0; c < numCh; ++c) eqSoloBuf[c][(size_t) n] = soloF[c].processSample(s[c]);
-        for (int c = 0; c < numCh; ++c)
+        for (int ci = 0; ci < chN; ++ci)
         {
-            float x = s[c];
-            if (hpfOn) { x = hpf[c].processSample(x); for (int k = 0; k < hpfStages - 1; ++k) x = hpfX[c][k].processSample(x); }
-            for (int b = 0; b < 8; ++b) x = bandF[c][b].processSample(x);
-            if (lpfOn) { x = lpf[c].processSample(x); for (int k = 0; k < lpfStages - 1; ++k) x = lpfX[c][k].processSample(x); }
-            if (eqColorOn)   // color tipo consola: saturación muy suave (ADAA) que da cuerpo y pegada
+            switch (chainLocal[ci])
             {
-                if (hq) { float xd; const float y = osColor[c].process(x, [](float v) { return std::tanh(v * 1.5f) / 1.5f; }, xd); x = 0.75f * xd + 0.25f * y; }
-                else x = 0.75f * x + 0.25f * adaaColor[c].process(x * 1.5f) / 1.5f;
+            case M_EQ:
+            {
+                // EQ
+                if (soloIdx >= 0)
+                    for (int c = 0; c < numCh; ++c) eqSoloBuf[c][(size_t) n] = soloF[c].processSample(s[c]);
+                for (int c = 0; c < numCh; ++c)
+                {
+                    float x = s[c];
+                    if (hpfOn) { x = hpf[c].processSample(x); for (int k = 0; k < hpfStages - 1; ++k) x = hpfX[c][k].processSample(x); }
+                    for (int b = 0; b < 8; ++b) x = bandF[c][b].processSample(x);
+                    if (lpfOn) { x = lpf[c].processSample(x); for (int k = 0; k < lpfStages - 1; ++k) x = lpfX[c][k].processSample(x); }
+                    if (eqColorOn)   // color tipo consola: saturación muy suave (ADAA) que da cuerpo y pegada
+                    {
+                        if (hq) { float xd; const float y = osColor[c].process(x, [](float v) { return std::tanh(v * 1.5f) / 1.5f; }, xd); x = 0.75f * xd + 0.25f * y; }
+                        else x = 0.75f * x + 0.25f * adaaColor[c].process(x * 1.5f) / 1.5f;
+                    }
+                    s[c] = x;
+                }
+                spectrumFifo[specW & 4095u] = numCh > 1 ? 0.5f * (s[0] + s[1]) : s[0];
+                ++specW;
             }
-            s[c] = x;
-        }
-        spectrumFifo[specW & 4095u] = numCh > 1 ? 0.5f * (s[0] + s[1]) : s[0];
-        ++specW;
+            break;
+            case M_DEESS:
+            {
+                if (deessOn)
+                {
+                    float b[2] = { 0.0f, 0.0f };
+                    float pk = 0.0f, lowPk = 0.0f;
+                    for (int c = 0; c < numCh; ++c)
+                    {
+                        b[c] = deessBand[c].processSample(s[c]);
+                        pk = juce::jmax(pk, std::abs(b[c]));
+                        // referencia "cuerpo de la voz": lo que hay por debajo de la banda de las eses
+                        dsLow[c][0] = (1.0f - dsLowA) * s[c] + dsLowA * dsLow[c][0];
+                        dsLow[c][1] = (1.0f - dsLowA) * dsLow[c][0] + dsLowA * dsLow[c][1];
+                        lowPk = juce::jmax(lowPk, std::abs(dsLow[c][1]));
+                    }
+                    deessEnv = juce::jmax(pk, deessEnv * deessDet);
+                    deessLowEnv = juce::jmax(lowPk, deessLowEnv * deessDet);
+                    // ¿es una "S"? Una ese tiene mucha energía en la banda y casi nada abajo; una vocal o un golpe de graves, al revés.
+                    const float relDb = juce::Decibels::gainToDecibels(pk, -120.0f) - juce::Decibels::gainToDecibels(deessLowEnv, -120.0f);
+                    const float sibT = juce::jlimit(0.0f, 1.0f, (relDb + 10.0f) / 8.0f);
+                    sibSm = sibT + (sibT > sibSm ? sibAtk : sibRel) * (sibSm - sibT);
+                    if (listening)   // SOLO: únicamente las eses que se están atacando
+                        for (int c = 0; c < numCh; ++c) listenBuf[c][(size_t) n] = b[c] * sibSm * (deessEnv > deessGateLin ? 1.0f : 0.0f);
+                    const float over = juce::Decibels::gainToDecibels(deessEnv, -120.0f) - deessThr;
+                    const float target = over > 0.0f ? juce::jmin(15.0f, over * (1.0f - 1.0f / 6.0f)) * sibSm : 0.0f;
+                    const float coeff = target > deessState ? deessAtk : deessRel;
+                    deessState = target + coeff * (deessState - target);
+                    const float gain = juce::Decibels::decibelsToGain(-deessState);
+                    if (deessWide)
+                    {
+                        const float gw = juce::Decibels::decibelsToGain(-deessState * 0.7f);
+                        for (int c = 0; c < numCh; ++c) s[c] *= gw;
+                    }
+                    else
+                        for (int c = 0; c < numCh; ++c) s[c] -= b[c] * (1.0f - gain);
+                    maxGrDeess = juce::jmax(maxGrDeess, deessState);
+                }
+                else { deessState = 0.0f; deessEnv = 0.0f; }
+            }
+            break;
+            case M_FET:
+            {
+                if (c76On)
+                {
+                    float pk = std::abs(s[0]);
+                    if (numCh > 1) pk = juce::jmax(pk, std::abs(s[1]));
+                    const float over = juce::Decibels::gainToDecibels(pk, -100.0f) - thr1176;
+                    // la relación efectiva sube un poco cuanto más comprime (como el FET real)
+                    const float rEff = ratio1176 * (1.0f + 0.03f * state1176);
+                    const float slope = 1.0f - 1.0f / rEff;
+                    float target = 0.0f;
+                    if (2.0f * over > knee1176)
+                        target = over * slope;
+                    else if (2.0f * over > -knee1176)
+                    {
+                        const float t = over + knee1176 * 0.5f;
+                        target = slope * t * t / (2.0f * knee1176);
+                    }
+                    stF1176 = target + (target > stF1176 ? atkF1176 : relF1176) * (stF1176 - target);
+                    stS1176 = target + (target > stS1176 ? atkS1176 : relS1176) * (stS1176 - target);
+                    // picos cortos: suelta rápido; compresión sostenida: suelta lento
+                    state1176 = juce::jmax(stF1176, stS1176);
+                    const float gain = juce::Decibels::decibelsToGain(-state1176 + out1176Db);
+                    const float depth = juce::jlimit(0.0f, 1.0f, state1176 / 12.0f);
+                    const float gritMix = (0.05f + 0.10f * depth) * (all1176 ? 1.8f : 1.0f);
+                    for (int c = 0; c < numCh; ++c)
+                    {
+                        const float x = s[c] * gain;
+                        if (hq) { float xd; const float y = osFet[c].process(x, [](float v) { return 0.5f * std::tanh(2.0f * v); }, xd); s[c] = xd + gritMix * (y - xd); }
+                        else s[c] = x + gritMix * (0.5f * adaaFet[c].process(2.0f * x) - x);   // saturación suave de armónicos
+                    }
+                    maxGr1176 = juce::jmax(maxGr1176, state1176);
+                }
+                else state1176 = stF1176 = stS1176 = 0.0f;
+            }
+            break;
+            case M_PULT:
+            {
+                if (pultOn)
+                {
+                    for (int c = 0; c < numCh; ++c)
+                    {
+                        float x = s[c];
+                        x = pLowB[c].processSample(x);
+                        x = pLowA[c].processSample(x);
+                        x = pHiB[c].processSample(x);
+                        x = pHiA[c].processSample(x);
+                        s[c] = x;
+                    }
+                }
+            }
+            break;
+            case M_DENS:
+            {
+                if (densOn)
+                {
+                    float b[3][2] = {};
+                    for (int c = 0; c < numCh; ++c)
+                    {
+                        const float lo = dLp1.processSample(c, s[c]);
+                        const float hi = dHp1.processSample(c, s[c]);
+                        b[0][c] = dAp2.processSample(c, lo);
+                        b[1][c] = dLp2.processSample(c, hi);
+                        b[2][c] = dHp2.processSample(c, hi);
+                    }
+                    float wet[2] = { 0.0f, 0.0f };
+                    for (int k = 0; k < 3; ++k)
+                    {
+                        const float pk = juce::jmax(std::abs(b[k][0]), std::abs(b[k][1]));
+                        dEnv[k] = pk + (pk > dEnv[k] ? densAtk : densRel) * (dEnv[k] - pk);
+                        const float lv = juce::Decibels::gainToDecibels(dEnv[k], -120.0f);
+                        float g = 0.0f;
+                        const float lvT = lv - densThr;                                                       // THRESHOLD mueve los dos umbrales
+                        if (lvT > -18.0f)       g = -(lvT + 18.0f) * 0.75f;                                  // baja lo fuerte (4:1)
+                        else if (lvT > -70.0f)  g = juce::jmin(18.0f, (-34.0f - lvT) * 0.66f);               // sube lo suave (3:1)
+                        if (lv < -55.0f) g *= juce::jlimit(0.0f, 1.0f, (lv + 70.0f) / 15.0f);                // no levanta el ruido de fondo
+                        g = juce::jlimit(-18.0f, 18.0f, g);
+                        g *= (g < 0.0f ? densDown : densUp);
+                        dGainDb[k] = g + densSm * (dGainDb[k] - g);
+                        const float gl = juce::Decibels::decibelsToGain(dGainDb[k] * densDepth);
+                        for (int c = 0; c < numCh; ++c) wet[c] += b[k][c] * gl * densBandG[k] * densOutG;
+                    }
+                    for (int c = 0; c < numCh; ++c) s[c] = s[c] * (1.0f - densMix) + wet[c] * densMix;
+                }
+                else { for (auto& v : dGainDb) v = 0.0f; for (auto& v : dEnv) v = 0.0f; }
+            }
+            break;
+            case M_VT:
+            {
+                if (vtOn)
+                {
+                    for (int c = 0; c < numCh; ++c)
+                    {
+                        // válvula: más INPUT LEVEL = más calor (saturación suave con armónicos pares, ADAA)
+                        float x = s[c] * vtGainIn;
+                        if (hq) { float xd; x = osVt[c].process(x, [](float v) { return (std::tanh(v * 1.2f + 0.12f) - 0.11943f) / 1.2f; }, xd); }
+                        else x = (adaaVt[c].process(x * 1.2f + 0.12f) - 0.11943f) / 1.2f;
+                        // acople de corriente alterna (como el equipo real): saca el continuo y los infragraves que genera la válvula
+                        vtDc[c][0] += vtDcA * (x - vtDc[c][0]); x -= vtDc[c][0];
+                        vtDc[c][1] += vtDcA * (x - vtDc[c][1]); x -= vtDc[c][1];
+                        x = vtLoCut[c].processSample(x);
+                        x = vtLoBoost[c].processSample(x);
+                        x = vtMid[c].processSample(x);
+                        x = vtHiBoost[c].processSample(x);
+                        x = vtHiCut[c].processSample(x);
+                        s[c] = x;
+                    }
+                }
+            }
+            break;
+            case M_LA:
+            {
+                if (laOn)
+                {
+                    // detector tipo "celda óptica": promedio de la energía (~12 ms), no el pico de cada onda.
+                    // Así el compresor no sigue cada ciclo de los graves (evita distorsión y ruido grave raro).
+                    float e2 = s[0] * s[0];
+                    if (numCh > 1) e2 = juce::jmax(e2, s[1] * s[1]);
+                    laMs += laDetK * (e2 - laMs);
+                    const float pk = std::sqrt(laMs) * 1.4142f;
+                    const float over = juce::Decibels::gainToDecibels(pk, -100.0f) - thrLA;
+                    float target = 0.0f;
+                    if (2.0f * over > kneeLA)
+                        target = over * slopeLA;
+                    else if (2.0f * over > -kneeLA)
+                    {
+                        const float t = over + kneeLA * 0.5f;
+                        target = slopeLA * t * t / (2.0f * kneeLA);
+                    }
+                    float coeff = atkLA;
+                    if (target <= stateLA)
+                    {
+                        const float depth = juce::jlimit(0.0f, 1.0f, stateLA / 10.0f);
+                        coeff = relSlowLA + (relFastLA - relSlowLA) * depth;
+                    }
+                    stateLA = target + coeff * (stateLA - target);
+                    const float gain = juce::Decibels::decibelsToGain(-stateLA + makeupLA);
+                    for (int c = 0; c < numCh; ++c) s[c] *= gain;
+                    maxGrLA = juce::jmax(maxGrLA, stateLA);
+                }
+                else stateLA = 0.0f;
+            }
+            break;
 
-        if (deessOn)
-        {
-            float b[2] = { 0.0f, 0.0f };
-            float pk = 0.0f, lowPk = 0.0f;
-            for (int c = 0; c < numCh; ++c)
+            case M_PRE:
             {
-                b[c] = deessBand[c].processSample(s[c]);
-                pk = juce::jmax(pk, std::abs(b[c]));
-                // referencia "cuerpo de la voz": lo que hay por debajo de la banda de las eses
-                dsLow[c][0] = (1.0f - dsLowA) * s[c] + dsLowA * dsLow[c][0];
-                dsLow[c][1] = (1.0f - dsLowA) * dsLow[c][0] + dsLowA * dsLow[c][1];
-                lowPk = juce::jmax(lowPk, std::abs(dsLow[c][1]));
+                if (! preOnP) break;
+                for (int c = 0; c < numCh; ++c)
+                {
+                    float x = s[c];
+                    if (prePhaseP) x = -x;
+                    // amplificador clase A + transformador: más ganancia = más armónicos (el nivel se compensa)
+                    float y;
+                    const float bias = 0.10f;
+                    auto curve = [preK, bias](float v) { return (std::tanh(v * preK + bias) - std::tanh(bias)) / preK; };
+                    if (hq) { float xd; y = osPre[c].process(x, curve, xd); }
+                    else y = (adaaPre[c].process(x * preK + bias) - std::tanh(bias)) / preK;
+                    preDc[c] += vtDcA * (y - preDc[c]); y -= preDc[c];
+                    if (preHpfIdx > 0) { y = preHp[c][0].processSample(y); y = preHp[c][1].processSample(y); }
+                    if (preEqP)
+                    {
+                        if (preLfIdx > 0) y = preLf[c].processSample(y);
+                        if (preMidIdx > 0) y = preMid[c].processSample(y);
+                        y = preHf[c].processSample(y);
+                    }
+                    s[c] = y * preOutG;
+                }
             }
-            deessEnv = juce::jmax(pk, deessEnv * deessDet);
-            deessLowEnv = juce::jmax(lowPk, deessLowEnv * deessDet);
-            // ¿es una "S"? Una ese tiene mucha energía en la banda y casi nada abajo; una vocal o un golpe de graves, al revés.
-            const float relDb = juce::Decibels::gainToDecibels(pk, -120.0f) - juce::Decibels::gainToDecibels(deessLowEnv, -120.0f);
-            const float sibT = juce::jlimit(0.0f, 1.0f, (relDb + 10.0f) / 8.0f);
-            sibSm = sibT + (sibT > sibSm ? sibAtk : sibRel) * (sibSm - sibT);
-            if (listening)   // SOLO: únicamente las eses que se están atacando
-                for (int c = 0; c < numCh; ++c) listenBuf[c][(size_t) n] = b[c] * sibSm * (deessEnv > deessGateLin ? 1.0f : 0.0f);
-            const float over = juce::Decibels::gainToDecibels(deessEnv, -120.0f) - deessThr;
-            const float target = over > 0.0f ? juce::jmin(15.0f, over * (1.0f - 1.0f / 6.0f)) * sibSm : 0.0f;
-            const float coeff = target > deessState ? deessAtk : deessRel;
-            deessState = target + coeff * (deessState - target);
-            const float gain = juce::Decibels::decibelsToGain(-deessState);
-            if (deessWide)
+            break;
+            case M_BUS:
             {
-                const float gw = juce::Decibels::decibelsToGain(-deessState * 0.7f);
-                for (int c = 0; c < numCh; ++c) s[c] *= gw;
+                if (! busOnP) break;
+                for (int c = 0; c < numCh; ++c)
+                {
+                    float x = s[c];
+                    for (int k = 0; k < 4; ++k) x = busF[c][k].processSample(x);
+                    s[c] = x;
+                }
+                if (busRatioP > 1.01f)
+                {
+                    float pk = std::abs(s[0]); if (numCh > 1) pk = juce::jmax(pk, std::abs(s[1]));
+                    busEnv = juce::jmax(pk, busEnv * busDet);
+                    const float over = juce::Decibels::gainToDecibels(busEnv, -120.0f) - busThrP;
+                    const float tgt = over > 0.0f ? over * (1.0f - 1.0f / busRatioP) : 0.0f;
+                    busGr = tgt + (tgt > busGr ? busAtk : busRelC) * (busGr - tgt);
+                    const float g = juce::Decibels::decibelsToGain(-busGr);
+                    for (int c = 0; c < numCh; ++c) s[c] *= g;
+                    maxGrBus = juce::jmax(maxGrBus, busGr);
+                }
+                else busGr = 0.0f;
+                for (int c = 0; c < numCh; ++c) s[c] *= busOutG;
             }
-            else
-                for (int c = 0; c < numCh; ++c) s[c] -= b[c] * (1.0f - gain);
-            maxGrDeess = juce::jmax(maxGrDeess, deessState);
-        }
-        else { deessState = 0.0f; deessEnv = 0.0f; }
-
-        if (c76On)
-        {
-            float pk = std::abs(s[0]);
-            if (numCh > 1) pk = juce::jmax(pk, std::abs(s[1]));
-            const float over = juce::Decibels::gainToDecibels(pk, -100.0f) - thr1176;
-            // la relación efectiva sube un poco cuanto más comprime (como el FET real)
-            const float rEff = ratio1176 * (1.0f + 0.03f * state1176);
-            const float slope = 1.0f - 1.0f / rEff;
-            float target = 0.0f;
-            if (2.0f * over > knee1176)
-                target = over * slope;
-            else if (2.0f * over > -knee1176)
+            break;
+            case M_VM:
             {
-                const float t = over + knee1176 * 0.5f;
-                target = slope * t * t / (2.0f * knee1176);
+                if (! vmOnP) break;
+                for (int c = 0; c < numCh; ++c) s[c] *= vmInG;
+                float e2 = s[0] * s[0]; if (numCh > 1) e2 = juce::jmax(e2, s[1] * s[1]);
+                vmEnv += vmDetK * (e2 - vmEnv);
+                const float lv = juce::Decibels::gainToDecibels(std::sqrt(vmEnv) * 1.4142f, -120.0f);
+                const float over = lv - vmThrDb;
+                float tgt = 0.0f;   // relación variable: más compresión cuanto más se pasa (válvula de mu variable)
+                if (over > -vmKnee * 0.5f)
+                {
+                    const float o = over + vmKnee * 0.5f;
+                    tgt = o * o / (o + vmKnee) * 0.5f;
+                }
+                vmGr = tgt + (tgt > vmGr ? vmAtk : vmRelF) * (vmGr - tgt);
+                vmGrSlow = tgt + (tgt > vmGrSlow ? vmAtkSlow : vmRelS) * (vmGrSlow - tgt);
+                const float gr = juce::jmin(30.0f, vmProgram ? juce::jmax(vmGrSlow, vmGr * 0.6f) : vmGr);
+                const float g = juce::Decibels::decibelsToGain(-gr);
+                for (int c = 0; c < numCh; ++c)
+                {
+                    const float x = s[c] * g;
+                    s[c] = (x + 0.12f * (adaaVm[c].process(x * 1.6f) / 1.6f - x)) * vmOutG;
+                }
+                maxGrVm = juce::jmax(maxGrVm, gr);
             }
-            stF1176 = target + (target > stF1176 ? atkF1176 : relF1176) * (stF1176 - target);
-            stS1176 = target + (target > stS1176 ? atkS1176 : relS1176) * (stS1176 - target);
-            // picos cortos: suelta rápido; compresión sostenida: suelta lento
-            state1176 = juce::jmax(stF1176, stS1176);
-            const float gain = juce::Decibels::decibelsToGain(-state1176 + out1176Db);
-            const float depth = juce::jlimit(0.0f, 1.0f, state1176 / 12.0f);
-            const float gritMix = (0.05f + 0.10f * depth) * (all1176 ? 1.8f : 1.0f);
-            for (int c = 0; c < numCh; ++c)
+            break;
+            case M_AIR:
             {
-                const float x = s[c] * gain;
-                if (hq) { float xd; const float y = osFet[c].process(x, [](float v) { return 0.5f * std::tanh(2.0f * v); }, xd); s[c] = xd + gritMix * (y - xd); }
-                else s[c] = x + gritMix * (0.5f * adaaFet[c].process(2.0f * x) - x);   // saturación suave de armónicos
+                if (! airOnP) break;
+                float pm = 0.0f, ph = 0.0f;
+                float m[2] = {}, h[2] = {};
+                for (int c = 0; c < numCh; ++c)
+                {
+                    m[c] = airMidF[c].processSample(s[c]); h[c] = airHiF[c].processSample(s[c]);
+                    pm = juce::jmax(pm, std::abs(m[c])); ph = juce::jmax(ph, std::abs(h[c]));
+                }
+                airEnvM = juce::jmax(pm, airEnvM * airRel); airEnvH = juce::jmax(ph, airEnvH * airRel);
+                // dinámico: agrega aire cuando falta y se frena en las eses
+                const float gM = airMidA * 1.6f / (1.0f + airEnvM * 10.0f);
+                const float gH = airHighA * 2.6f / (1.0f + airEnvH * 10.0f);
+                for (int c = 0; c < numCh; ++c)
+                {
+                    const float em = 0.7f * m[c] + 0.3f * adaaAir[c][0].process(m[c] * 3.0f) / 3.0f;
+                    const float eh = 0.6f * h[c] + 0.4f * adaaAir[c][1].process(h[c] * 4.0f) / 4.0f;
+                    s[c] = (s[c] + gM * em + gH * eh) * airTrimG;
+                }
             }
-            maxGr1176 = juce::jmax(maxGr1176, state1176);
-        }
-        else state1176 = stF1176 = stS1176 = 0.0f;
-
-        if (pultOn)
-        {
-            for (int c = 0; c < numCh; ++c)
+            break;
+            case M_RESO:
             {
-                float x = s[c];
-                x = pLowB[c].processSample(x);
-                x = pLowA[c].processSample(x);
-                x = pHiB[c].processSample(x);
-                x = pHiA[c].processSample(x);
-                s[c] = x;
+                if (! resoOnP) break;
+                float b[2][resoN] = {};
+                float sum = 0.0f, mx = 0.0f;
+                for (int k = 0; k < resoN; ++k)
+                {
+                    float pk = 0.0f;
+                    for (int c = 0; c < numCh; ++c) { b[c][k] = resoBp[c][k].processSample(s[c]); pk = juce::jmax(pk, std::abs(b[c][k])); }
+                    resoEnv[k] = pk + (pk > resoEnv[k] ? resoAtk : resoRel) * (resoEnv[k] - pk);
+                    sum += resoEnv[k];
+                }
+                const float ref = sum / (float) resoN + 1.0e-6f;
+                float y[2] = { s[0], numCh > 1 ? s[1] : 0.0f };
+                for (int k = 0; k < resoN; ++k)
+                {
+                    const float exDb = juce::Decibels::gainToDecibels(resoEnv[k] / ref, -60.0f) - resoThrDb;
+                    const float tgt = juce::jlimit(0.0f, 12.0f, exDb * resoDepthK);
+                    resoGr[k] = tgt + (tgt > resoGr[k] ? resoAtk : resoRel) * (resoGr[k] - tgt);
+                    const float g = juce::Decibels::decibelsToGain(-resoGr[k]);
+                    for (int c = 0; c < numCh; ++c) y[c] -= b[c][k] * (1.0f - g);
+                    mx = juce::jmax(mx, resoGr[k]);
+                }
+                for (int c = 0; c < numCh; ++c) s[c] = s[c] * (1.0f - resoMixK) + y[c] * resoMixK;
+                maxGrReso = juce::jmax(maxGrReso, mx);
             }
-        }
-
-        if (densOn)
-        {
-            float b[3][2] = {};
-            for (int c = 0; c < numCh; ++c)
-            {
-                const float lo = dLp1.processSample(c, s[c]);
-                const float hi = dHp1.processSample(c, s[c]);
-                b[0][c] = dAp2.processSample(c, lo);
-                b[1][c] = dLp2.processSample(c, hi);
-                b[2][c] = dHp2.processSample(c, hi);
-            }
-            float wet[2] = { 0.0f, 0.0f };
-            for (int k = 0; k < 3; ++k)
-            {
-                const float pk = juce::jmax(std::abs(b[k][0]), std::abs(b[k][1]));
-                dEnv[k] = pk + (pk > dEnv[k] ? densAtk : densRel) * (dEnv[k] - pk);
-                const float lv = juce::Decibels::gainToDecibels(dEnv[k], -120.0f);
-                float g = 0.0f;
-                const float lvT = lv - densThr;                                                       // THRESHOLD mueve los dos umbrales
-                if (lvT > -18.0f)       g = -(lvT + 18.0f) * 0.75f;                                  // baja lo fuerte (4:1)
-                else if (lvT > -70.0f)  g = juce::jmin(18.0f, (-34.0f - lvT) * 0.66f);               // sube lo suave (3:1)
-                if (lv < -55.0f) g *= juce::jlimit(0.0f, 1.0f, (lv + 70.0f) / 15.0f);                // no levanta el ruido de fondo
-                g = juce::jlimit(-18.0f, 18.0f, g);
-                g *= (g < 0.0f ? densDown : densUp);
-                dGainDb[k] = g + densSm * (dGainDb[k] - g);
-                const float gl = juce::Decibels::decibelsToGain(dGainDb[k] * densDepth);
-                for (int c = 0; c < numCh; ++c) wet[c] += b[k][c] * gl * densBandG[k] * densOutG;
-            }
-            for (int c = 0; c < numCh; ++c) s[c] = s[c] * (1.0f - densMix) + wet[c] * densMix;
-        }
-        else { for (auto& v : dGainDb) v = 0.0f; for (auto& v : dEnv) v = 0.0f; }
-
-        if (vtOn)
-        {
-            for (int c = 0; c < numCh; ++c)
-            {
-                // válvula: más INPUT LEVEL = más calor (saturación suave con armónicos pares, ADAA)
-                float x = s[c] * vtGainIn;
-                if (hq) { float xd; x = osVt[c].process(x, [](float v) { return (std::tanh(v * 1.2f + 0.12f) - 0.11943f) / 1.2f; }, xd); }
-                else x = (adaaVt[c].process(x * 1.2f + 0.12f) - 0.11943f) / 1.2f;
-                // acople de corriente alterna (como el equipo real): saca el continuo y los infragraves que genera la válvula
-                vtDc[c][0] += vtDcA * (x - vtDc[c][0]); x -= vtDc[c][0];
-                vtDc[c][1] += vtDcA * (x - vtDc[c][1]); x -= vtDc[c][1];
-                x = vtLoCut[c].processSample(x);
-                x = vtLoBoost[c].processSample(x);
-                x = vtMid[c].processSample(x);
-                x = vtHiBoost[c].processSample(x);
-                x = vtHiCut[c].processSample(x);
-                s[c] = x;
+            break;
+            default: break;
             }
         }
-
-        if (laOn)
-        {
-            // detector tipo "celda óptica": promedio de la energía (~12 ms), no el pico de cada onda.
-            // Así el compresor no sigue cada ciclo de los graves (evita distorsión y ruido grave raro).
-            float e2 = s[0] * s[0];
-            if (numCh > 1) e2 = juce::jmax(e2, s[1] * s[1]);
-            laMs += laDetK * (e2 - laMs);
-            const float pk = std::sqrt(laMs) * 1.4142f;
-            const float over = juce::Decibels::gainToDecibels(pk, -100.0f) - thrLA;
-            float target = 0.0f;
-            if (2.0f * over > kneeLA)
-                target = over * slopeLA;
-            else if (2.0f * over > -kneeLA)
-            {
-                const float t = over + kneeLA * 0.5f;
-                target = slopeLA * t * t / (2.0f * kneeLA);
-            }
-            float coeff = atkLA;
-            if (target <= stateLA)
-            {
-                const float depth = juce::jlimit(0.0f, 1.0f, stateLA / 10.0f);
-                coeff = relSlowLA + (relFastLA - relSlowLA) * depth;
-            }
-            stateLA = target + coeff * (stateLA - target);
-            const float gain = juce::Decibels::decibelsToGain(-stateLA + makeupLA);
-            for (int c = 0; c < numCh; ++c) s[c] *= gain;
-            maxGrLA = juce::jmax(maxGrLA, stateLA);
-        }
-        else stateLA = 0.0f;
 
         // SFX: efectos EN CADENA, en el orden del panel: DOUBLE > CHORUS > WIDE > SLAP > LO-FI > RADIO > TAPE
         // (lo que sale de un efecto entra al siguiente: si prendés DOUBLE y RADIO, el doble suena a radio)
@@ -1210,6 +1579,7 @@ void OhRightVoxAudioProcessor::processBlock(juce::AudioBuffer<float>& buffer, ju
     gr1176.store(juce::jmax(gr1176.load(), maxGr1176));
     for (int k = 0; k < 3; ++k) densAct[k].store(densOn ? dGainDb[k] : 0.0f);
     grLA2A.store(juce::jmax(grLA2A.load(), maxGrLA));
+    grBus.store(juce::jmax(grBus.load(), maxGrBus)); grVm.store(juce::jmax(grVm.load(), maxGrVm)); grReso.store(juce::jmax(grReso.load(), maxGrReso));
     grDeess.store(juce::jmax(grDeess.load(), maxGrDeess));
     grGate.store(juce::jmax(grGate.load(), P("gateBypass") > 0.5f ? 0.0f : juce::jlimit(0.0f, 60.0f, -juce::Decibels::gainToDecibels(gateGain, -60.0f))));
 }
@@ -1217,99 +1587,9 @@ void OhRightVoxAudioProcessor::processBlock(juce::AudioBuffer<float>& buffer, ju
 const std::vector<OhRightVoxAudioProcessor::FactoryPreset>& OhRightVoxAudioProcessor::factoryPresets()
 {
     static const std::vector<FactoryPreset> presets = {
-        { "Init", {} },
-        { "Chain Referencia (vieja)", {
-            { "gateThr", -45.0000f }, { "hpfOn", 1.0000f }, { "hpfFreq", 90.0000f }, { "eqLowFreq", 159.9171f }, { "eqLowGain", -5.6122f },
-            { "eqLowQ", 0.7000f }, { "eqLoMidFreq", 400.0000f }, { "eqLoMidGain", -3.5937f }, { "eqLoMidQ", 1.0000f }, { "eqMidFreq", 750.0000f },
-            { "eqMidGain", -5.7302f }, { "eqMidQ", 4.6000f }, { "eqHiMidFreq", 1700.0000f }, { "eqHiMidGain", -1.7976f }, { "eqPresFreq", 2500.0000f },
-            { "eqPresGain", -3.5175f }, { "eqPresQ", 8.0000f }, { "eqHighFreq", 18000.0000f }, { "eqHighGain", 2.8210f }, { "deessOn", 1.0000f },
-            { "deessAmount", 0.0000f }, { "deessFreq", 5500.0000f }, { "c76On", 1.0000f }, { "c76In", 60.7786f }, { "c76Out", 3.7325f },
-            { "c76Atk", 0.4472f }, { "c76Rel", 111.5145f }, { "c76Ratio", 0.0000f }, { "laOn", 1.0000f }, { "laGain", 56.6534f },
-            { "laPeak", 39.1887f }, { "laMode", 0.0000f }, { "pultOn", 1.0000f }, { "pultLowFreq", 3.0000f }, { "pultLowBoost", 0.0000f },
-            { "pultLowAtten", 10.0000f }, { "pultHiFreq", 6.0000f }, { "pultHiBoost", 5.9356f }, { "pultHiBw", 10.0000f }, { "pultAttFreq", 1.0000f },
-            { "pultHiAtten", 0.0000f }, { "densOn", 1.0000f }, { "densAmt", 0.0000f }, { "densSpeed", 1.0000f }, { "vtOn", 1.0000f },
-            { "vtLoCutF", 2.0000f }, { "vtLoCut", 1.6000f }, { "vtLoBoostF", 4.0000f }, { "vtLoBoost", 0.0000f }, { "vtMidF", 0.0000f },
-            { "vtMid", 2.0000f }, { "vtHiBoostF", 4.0000f }, { "vtHiBoost", 1.3060f }, { "vtHfQ", 0.6000f }, { "vtHiCutF", 1.0000f },
-            { "vtHiCut", 0.0000f }, { "vtIn", 0.0000f }, { "output", -2.7458f }, { "gateBypass", 1.0000f }, { "hpfSlope", 2.0000f } } },
-        { "LITHE", {
-            { "gateThr", -45.0000f }, { "hpfOn", 1.0000f }, { "hpfFreq", 100.0000f }, { "eqLowFreq", 170.0000f },
-            { "eqLowGain", 0.0000f }, { "eqLowQ", 0.7000f }, { "eqLoMidFreq", 400.0000f }, { "eqLoMidGain", 0.0000f },
-            { "eqLoMidQ", 1.0000f }, { "eqMidFreq", 750.0000f }, { "eqMidGain", 0.0000f }, { "eqMidQ", 4.6000f },
-            { "eqHiMidFreq", 1700.0000f }, { "eqHiMidGain", -4.4820f }, { "eqPresFreq", 2500.0000f }, { "eqPresGain", 0.0000f },
-            { "eqPresQ", 8.0000f }, { "eqHighFreq", 4000.0000f }, { "eqHighGain", 0.0000f }, { "deessOn", 1.0000f },
-            { "deessAmount", 0.0000f }, { "deessFreq", 5500.0000f }, { "c76On", 1.0000f }, { "c76In", 79.9414f },
-            { "c76Out", 10.0000f }, { "c76Atk", 0.0200f }, { "c76Rel", 50.0000f }, { "c76Ratio", 0.0000f },
-            { "laOn", 1.0000f }, { "laGain", 32.4494f }, { "laPeak", 43.7694f }, { "laMode", 0.0000f },
-            { "pultOn", 1.0000f }, { "pultLowFreq", 3.0000f }, { "pultLowBoost", 0.0000f }, { "pultLowAtten", 0.0000f },
-            { "pultHiFreq", 6.0000f }, { "pultHiBoost", 0.0000f }, { "pultHiBw", 10.0000f }, { "pultAttFreq", 1.0000f },
-            { "pultHiAtten", 0.0000f }, { "densOn", 1.0000f }, { "densAmt", 14.2164f }, { "densSpeed", 1.0000f },
-            { "vtOn", 1.0000f }, { "vtLoCutF", 2.0000f }, { "vtLoCut", 1.6000f }, { "vtLoBoostF", 4.0000f },
-            { "vtLoBoost", 3.0000f }, { "vtMidF", 0.0000f }, { "vtMid", 2.0000f }, { "vtHiBoostF", 4.0000f },
-            { "vtHiBoost", 2.9003f }, { "vtHfQ", 0.6000f }, { "vtHiCutF", 1.0000f }, { "vtHiCut", 0.0000f },
-            { "vtIn", 0.0000f }, { "output", -2.1727f }, { "sfxOn", 1.0000f }, { "delayOn", 0.0000f },
-            { "reverbOn", 1.0000f }, { "eqHiMidQ", 1.0000f }, { "eqHighQ", 0.7071f }, { "gateBypass", 1.0000f },
-            { "hpfSlope", 1.0000f }, { "sfxDry", 1.0000f }, { "sfxWide", 0.0000f }, { "sfxWideMix", 1.0000f },
-            { "sfxP2", 1.0000f }, { "reverbMix", 0.1200f }, { "reverbType", 0.0000f }, { "reverbSize", 0.4072f },
-            { "reverbDecay", 0.6000f }, { "reverbPre", 20.0000f }, { "reverbLow", 200.0000f }, { "reverbHigh", 9000.0000f },
-            { "sfxDouble", 1.0000f }, { "sfxChorus", 1.0000f }, { "sfxDoubleMix", 1.0000f }, { "sfxChorusMix", 1.0000f },
-            { "sfxP3", 0.0000f } } },
-        { "Chain Nueva (AGUA)", {
-            { "gateThr", -45.0000f }, { "hpfOn", 1.0000f }, { "hpfFreq", 40.0000f }, { "eqLowFreq", 170.0000f },
-            { "eqLowGain", 0.2243f }, { "eqLowQ", 0.7000f }, { "eqLoMidFreq", 400.0000f }, { "eqLoMidGain", -4.6676f },
-            { "eqLoMidQ", 1.0000f }, { "eqMidFreq", 750.0000f }, { "eqMidGain", -2.0949f }, { "eqMidQ", 4.6000f },
-            { "eqHiMidFreq", 1700.0000f }, { "eqHiMidGain", -0.0426f }, { "eqPresFreq", 2500.0000f }, { "eqPresGain", 2.6245f },
-            { "eqPresQ", 8.0000f }, { "eqHighFreq", 18000.0000f }, { "eqHighGain", 8.0000f }, { "deessOn", 1.0000f },
-            { "deessAmount", 14.5898f }, { "deessFreq", 5500.0000f }, { "c76On", 1.0000f }, { "c76In", 43.0900f },
-            { "c76Out", 3.5466f }, { "c76Atk", 0.0200f }, { "c76Rel", 191.8325f }, { "c76Ratio", 0.0000f },
-            { "laOn", 1.0000f }, { "laGain", 56.8059f }, { "laPeak", 55.3319f }, { "laMode", 0.0000f },
-            { "pultOn", 1.0000f }, { "pultLowFreq", 3.0000f }, { "pultLowBoost", 0.0000f }, { "pultLowAtten", 10.0000f },
-            { "pultHiFreq", 6.0000f }, { "pultHiBoost", 5.3688f }, { "pultHiBw", 10.0000f }, { "pultAttFreq", 1.0000f },
-            { "pultHiAtten", 0.0000f }, { "densOn", 1.0000f }, { "densAmt", 0.0000f }, { "densSpeed", 1.0000f },
-            { "vtOn", 1.0000f }, { "vtLoCutF", 2.0000f }, { "vtLoCut", 1.6000f }, { "vtLoBoostF", 4.0000f },
-            { "vtLoBoost", 0.0000f }, { "vtMidF", 0.0000f }, { "vtMid", 2.0000f }, { "vtHiBoostF", 4.0000f },
-            { "vtHiBoost", 1.1703f }, { "vtHfQ", 0.6000f }, { "vtHiCutF", 1.0000f }, { "vtHiCut", 0.0000f },
-            { "vtIn", -0.2523f }, { "output", 0.8257f }, { "sfxOn", 0.0000f }, { "delayOn", 0.0000f },
-            { "reverbOn", 0.0000f }, { "gateBypass", 1.0000f }, { "hpfSlope", 2.0000f } } },
-        { "Clear Lead Vocal", {
-            { "hpfFreq", 90.0f }, { "eqMidFreq", 400.0f }, { "eqMidGain", -2.0f }, { "eqMidQ", 1.2f },
-            { "eqHiMidFreq", 3500.0f }, { "eqHiMidGain", 2.0f }, { "eqHighFreq", 10000.0f }, { "eqHighGain", 2.5f },
-            { "deessAmount", 35.0f }, { "c76In", 40.0f }, { "c76Ratio", 1.0f }, { "c76Atk", 0.3f }, { "c76Rel", 200.0f },
-            { "laPeak", 35.0f }, { "laGain", 15.0f }, { "pultHiFreq", 4.0f }, { "pultHiBoost", 3.0f },
-            { "delayType", 0.0f }, { "delayTime", 250.0f }, { "delayFeedback", 0.25f }, { "delayMix", 0.08f },
-            { "reverbType", 0.0f }, { "reverbSize", 0.45f }, { "reverbDecay", 0.5f }, { "reverbMix", 0.10f } } },
-        { "Rap / Trap Vocal", {
-            { "hpfFreq", 100.0f }, { "eqLowFreq", 120.0f }, { "eqLowGain", 2.0f }, { "eqMidFreq", 350.0f }, { "eqMidGain", -3.0f },
-            { "eqHiMidFreq", 4000.0f }, { "eqHiMidGain", 3.0f }, { "eqHighFreq", 12000.0f }, { "eqHighGain", 3.0f },
-            { "deessAmount", 45.0f }, { "c76In", 55.0f }, { "c76Ratio", 2.0f }, { "c76Atk", 0.15f }, { "c76Rel", 150.0f },
-            { "laPeak", 40.0f }, { "laGain", 20.0f }, { "pultLowFreq", 3.0f }, { "pultLowBoost", 2.0f },
-            { "pultHiFreq", 4.0f }, { "pultHiBoost", 4.0f },
-            { "delayType", 3.0f }, { "delayTime", 280.0f }, { "delayFeedback", 0.3f }, { "delayMix", 0.12f },
-            { "reverbType", 0.0f }, { "reverbSize", 0.4f }, { "reverbDecay", 0.4f }, { "reverbMix", 0.08f },
-            { "sfxDouble", 1.0f }, { "sfxDoubleMix", 0.35f }, { "sfxP2", 0.7f }, { "sfxP3", 0.4f } } },
-        { "Warm Intimate", {
-            { "hpfFreq", 70.0f }, { "eqLowFreq", 150.0f }, { "eqLowGain", 2.0f }, { "eqHiMidFreq", 3000.0f }, { "eqHiMidGain", -1.5f },
-            { "eqHighFreq", 8000.0f }, { "eqHighGain", 1.0f }, { "deessAmount", 25.0f },
-            { "c76In", 25.0f }, { "c76Ratio", 0.0f }, { "c76Atk", 0.5f }, { "c76Rel", 400.0f },
-            { "laPeak", 45.0f }, { "laGain", 12.0f }, { "pultLowFreq", 2.0f }, { "pultLowBoost", 3.0f }, { "pultLowAtten", 1.5f },
-            { "pultHiFreq", 3.0f }, { "pultHiBoost", 2.0f },
-            { "reverbType", 2.0f }, { "reverbSize", 0.3f }, { "reverbDecay", 0.5f }, { "reverbMix", 0.08f } } },
-        { "Airy Pop", {
-            { "hpfFreq", 100.0f }, { "eqHighFreq", 12000.0f }, { "eqHighGain", 4.0f }, { "eqHiMidFreq", 3000.0f }, { "eqHiMidGain", 1.5f },
-            { "deessAmount", 45.0f }, { "c76In", 35.0f }, { "c76Ratio", 1.0f }, { "laPeak", 30.0f }, { "laGain", 15.0f },
-            { "pultHiFreq", 6.0f }, { "pultHiBoost", 5.0f }, { "pultHiBw", 7.0f },
-            { "delayType", 2.0f }, { "delayTime", 220.0f }, { "delayFeedback", 0.2f }, { "delayMix", 0.10f },
-            { "reverbType", 1.0f }, { "reverbSize", 0.6f }, { "reverbDecay", 0.6f }, { "reverbMix", 0.15f },
-            { "sfxChorus", 1.0f }, { "sfxChorusMix", 0.25f }, { "sfxP2", 0.5f }, { "sfxP3", 0.3f } } },
-        { "Adlibs Estereo", {
-            { "hpfFreq", 120.0f }, { "eqHighFreq", 10000.0f }, { "eqHighGain", 2.0f }, { "deessAmount", 40.0f },
-            { "c76In", 45.0f }, { "c76Ratio", 1.0f }, { "laPeak", 35.0f }, { "laGain", 15.0f },
-            { "sfxDry", 0.0f }, { "sfxDouble", 1.0f }, { "sfxDoubleMix", 0.8f }, { "sfxChorus", 1.0f }, { "sfxChorusMix", 0.3f },
-            { "sfxWide", 1.0f }, { "sfxWideMix", 0.4f }, { "sfxP2", 1.0f }, { "sfxP3", 0.4f }, { "sfxTone", 0.7f },
-            { "delayType", 3.0f }, { "delayTime", 300.0f }, { "delayFeedback", 0.3f }, { "delayMix", 0.18f },
-            { "reverbType", 0.0f }, { "reverbSize", 0.5f }, { "reverbDecay", 0.5f }, { "reverbMix", 0.18f } } },
-        { "Radio FX", {
-            { "hpfFreq", 150.0f }, { "c76In", 55.0f }, { "c76Ratio", 2.0f }, { "laPeak", 40.0f }, { "laGain", 20.0f },
-            { "sfxDry", 0.0f }, { "sfxRadio", 1.0f }, { "sfxRadioMix", 0.8f } } }
+        { "Default", {} },
+        { "ENZOCEROBULTO", { { "preOn", 1.0000f }, { "preSrc", 1.0000f }, { "preLine", 4.0000f }, { "preHpf", 0.0000f }, { "hpfOn", 1.0000f }, { "hpfFreq", 90.0000f }, { "hpfSlope", 1.0000f }, { "eqMidFreq", 300.0000f }, { "eqMidGain", -2.0000f }, { "eqMidQ", 1.0000f }, { "eqHiMidFreq", 3200.0000f }, { "eqHiMidGain", 2.0000f }, { "eqHiMidQ", 1.0000f }, { "eqPresFreq", 5000.0000f }, { "eqPresGain", -2.5000f }, { "eqPresQ", 2.0000f }, { "eqHighFreq", 10000.0000f }, { "eqHighGain", 2.0000f }, { "eqHighQ", 0.7071f }, { "busOn", 1.0000f }, { "busRatio", 3.0000f }, { "busThr", -6.0000f }, { "busFast", 1.0000f }, { "busRel", 0.3000f }, { "deessOn", 1.0000f }, { "deessAmount", 45.0000f }, { "deessFreq", 6000.0000f }, { "c76On", 1.0000f }, { "c76In", 35.0000f }, { "c76Out", 3.0000f }, { "c76Atk", 0.2500f }, { "c76Rel", 110.0000f }, { "c76Ratio", 0.0000f }, { "pultOn", 1.0000f }, { "pultLowFreq", 3.0000f }, { "pultLowBoost", 0.0000f }, { "pultLowAtten", 1.2500f }, { "pultHiFreq", 4.0000f }, { "pultHiBoost", 3.1000f }, { "pultHiBw", 6.9000f }, { "pultAttFreq", 1.0000f }, { "pultHiAtten", 0.0000f }, { "densOn", 1.0000f }, { "densAmt", 5.0000f }, { "vtOn", 1.0000f }, { "vtHiBoostF", 4.0000f }, { "vtHiBoost", 1.0000f }, { "laOn", 1.0000f }, { "laPeak", 37.0000f }, { "laGain", 32.0000f }, { "laMode", 0.0000f }, { "vmOn", 1.0000f }, { "vmIn", 8.5000f }, { "vmThr", 5.6500f }, { "vmTc", 2.0000f }, { "vmDc", 7.5000f }, { "vmOut", 3.0000f }, { "airOn", 1.0000f }, { "airMid", 0.0000f }, { "airHigh", 8.0000f }, { "resoOn", 1.0000f }, { "resoDepth", 5.9000f }, { "resoSharp", 6.4000f }, { "resoSel", 4.7000f }, { "resoMix", 30.0000f }, { "gateBypass", 1.0000f }, { "sfxOn", 0.0000f }, { "delayOn", 0.0000f }, { "reverbOn", 1.0000f }, { "reverbType", 1.0000f }, { "reverbDecay", 0.2400f }, { "reverbSize", 0.5500f }, { "reverbPre", 154.0000f }, { "reverbMix", 0.1500f }, { "reverbLow", 400.0000f }, { "reverbHigh", 9000.0000f }, { "reverbDuck", 30.0000f } } },
+        { "NEO PISTEA", { { "c76Atk", 0.0200f }, { "c76In", 54.9000f }, { "c76On", 1.0000f }, { "c76Out", 4.0000f }, { "c76Ratio", 0.0000f }, { "c76Rel", 177.9717f }, { "deessAmount", 50.5000f }, { "deessFreq", 6020.2886f }, { "deessOn", 1.0000f }, { "delayFeedback", 0.4300f }, { "delayMix", 0.2000f }, { "delayTime", 311.7880f }, { "delayType", 3.0000f }, { "eqHiMidFreq", 1498.3688f }, { "eqHiMidGain", -3.3000f }, { "eqHiMidQ", 4.4036f }, { "eqHighFreq", 18000.0000f }, { "eqHighGain", 0.1000f }, { "eqHighQ", 1.0690f }, { "eqLowFreq", 155.4730f }, { "eqLowGain", -2.0000f }, { "eqLowQ", 0.7071f }, { "eqMidFreq", 341.6290f }, { "eqMidGain", -4.2000f }, { "eqMidQ", 0.9000f }, { "gateAtk", 5.0000f }, { "gateBypass", 0.0000f }, { "gateRel", 200.0000f }, { "gateThr", -45.0000f }, { "hpfFreq", 99.8359f }, { "hpfOn", 1.0000f }, { "inGain", 0.0000f }, { "laGain", 39.9000f }, { "laMode", 0.0000f }, { "laOn", 1.0000f }, { "laPeak", 60.4000f }, { "output", 0.0000f }, { "pultAttFreq", 1.0000f }, { "pultHiAtten", 5.0000f }, { "pultHiBoost", 5.0000f }, { "pultHiBw", 9.0000f }, { "pultHiFreq", 5.0000f }, { "pultLowAtten", 5.0000f }, { "pultLowBoost", 5.0000f }, { "pultLowFreq", 3.0000f }, { "pultOn", 1.0000f }, { "reverbDecay", 0.2000f }, { "reverbMix", 0.0500f }, { "reverbSize", 0.2000f }, { "reverbType", 0.0000f }, { "delayDiv", 4.0000f }, { "delayOn", 0.0000f }, { "delaySync", 1.0000f }, { "reverbOn", 0.0000f }, { "sfxChorus", 0.0000f }, { "sfxDouble", 0.0000f }, { "sfxLofi", 0.0000f }, { "sfxOn", 0.0000f }, { "sfxP2", 0.0000f }, { "sfxP3", 0.0000f }, { "sfxSlap", 0.0000f }, { "sfxTape", 0.0000f }, { "sfxTone", 0.0000f }, { "sfxWide", 0.0000f }, { "delayHigh", 4975.0942f }, { "delayLow", 30.4483f }, { "eqLoMidFreq", 250.0000f }, { "eqLoMidGain", 0.0000f }, { "eqPresFreq", 3984.0117f }, { "eqPresGain", -4.0000f }, { "eqPresQ", 6.8146f }, { "reverbHigh", 20000.0000f }, { "reverbLow", 20.0000f }, { "sfxDry", 1.0000f }, { "sfxRadio", 0.0000f }, { "sfxRadioMix", 0.5000f }, { "preOn", 1.0f }, { "preSrc", 1.0f }, { "preLine", 4.0f } } }
     };
     return presets;
 }
@@ -1360,6 +1640,7 @@ bool OhRightVoxAudioProcessor::loadUserPreset(const juce::String& name)
     std::unique_ptr<juce::XmlElement> xml(juce::XmlDocument::parse(file));
     if (xml == nullptr || ! xml->hasTagName(parameters.state.getType())) return false;
     parameters.replaceState(juce::ValueTree::fromXml(*xml));
+    syncChainFromState();
     setPresetName(name);
     return true;
 }
@@ -1378,6 +1659,7 @@ void OhRightVoxAudioProcessor::loadFactoryPreset(int index)
     for (auto& kv : list[(size_t) index].values)
         if (auto* prm = parameters.getParameter(kv.first))
             prm->setValueNotifyingHost(prm->convertTo0to1(kv.second));
+    setChain({});
     setPresetName(list[(size_t) index].name);
 }
 
@@ -1397,7 +1679,10 @@ void OhRightVoxAudioProcessor::setStateInformation(const void* data, int sizeInB
 {
     std::unique_ptr<juce::XmlElement> xml(getXmlFromBinary(data, sizeInBytes));
     if (xml && xml->hasTagName(parameters.state.getType()))
+    {
         parameters.replaceState(juce::ValueTree::fromXml(*xml));
+        syncChainFromState();
+    }
 }
 
 juce::AudioProcessor* JUCE_CALLTYPE createPluginFilter()

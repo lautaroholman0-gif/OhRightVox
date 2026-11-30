@@ -7,21 +7,21 @@ namespace orv
 {
     namespace col
     {
-        const juce::Colour bg       { 0xff121215 };
-        const juce::Colour panelTop { 0xff26262b };
-        const juce::Colour panelBot { 0xff1d1d21 };
-        const juce::Colour well     { 0xff131316 };
-        const juce::Colour border   { 0xff36363d };
-        const juce::Colour text     { 0xffe9e9ef };
-        const juce::Colour dim      { 0xff8b8b97 };
-        const juce::Colour off      { 0xff5b5b66 };
-        const juce::Colour teal     { 0xffb897ff };   // violeta: acento principal
-        const juce::Colour magenta  { 0xff9a78f0 };   // violeta más profundo
-        const juce::Colour amber    { 0xffd9d2ee };   // lila muy claro (casi blanco)
-        const juce::Colour green    { 0xffc9b8fa };
-        const juce::Colour red      { 0xffff5a4d };
-        const juce::Colour coral    { 0xffcfc8e4 };
-        const juce::Colour ink      { 0xff252b32 };   // texto sobre el panel plateado
+        const juce::Colour bg       { 0xff000000 };
+        const juce::Colour panelTop { 0xff0a0a0a };
+        const juce::Colour panelBot { 0xff050505 };
+        const juce::Colour well     { 0xff000000 };
+        const juce::Colour border   { 0xff3a3a3a };
+        const juce::Colour text     { 0xfff2f2f2 };
+        const juce::Colour dim      { 0xff8a8a8a };
+        const juce::Colour off      { 0xff4a4a4a };
+        const juce::Colour teal     { 0xffffffff };   // v33: blanco (estética partículas)
+        const juce::Colour magenta  { 0xffd0d0d0 };
+        const juce::Colour amber    { 0xffe6e6e6 };
+        const juce::Colour green    { 0xffcfcfcf };
+        const juce::Colour red      { 0xffffffff };
+        const juce::Colour coral    { 0xffbdbdbd };
+        const juce::Colour ink      { 0xff111111 };
     }
 
     inline juce::Font font (float h, bool bold = false)
@@ -748,16 +748,10 @@ namespace orv
         void drawFrame (juce::Graphics& g) const
         {
             auto b = getLocalBounds().toFloat().reduced (0.5f);
-            g.setColour (juce::Colour (0xff070b10));
-            g.fillRoundedRectangle (b, 8.0f);
-            // pantalla hundida: sombra interior arriba, luz sutil abajo
-            juce::ColourGradient in (juce::Colour (0xaa000000), 0.0f, b.getY(), juce::Colours::transparentBlack, 0.0f, b.getY() + 16.0f, false);
-            g.setGradientFill (in);
-            g.fillRoundedRectangle (b, 8.0f);
-            g.setColour (juce::Colour (0xff000000));
-            g.drawRoundedRectangle (b, 8.0f, 1.4f);
-            g.setColour (juce::Colours::white.withAlpha (0.10f));
-            g.drawRoundedRectangle (b.expanded (0.8f), 8.5f, 1.0f);
+            g.setColour (juce::Colours::black);
+            g.fillRect (b);
+            g.setColour (juce::Colours::white.withAlpha (0.14f));
+            g.drawRect (b, 1.0f);
         }
 
         void line (juce::Graphics& g, float x1, float y1, float x2, float y2, float alpha = 0.12f) const

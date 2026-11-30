@@ -294,6 +294,15 @@ public:
     void setPresetName(const juce::String& name);
     static juce::AudioProcessorValueTreeState::ParameterLayout createParameterLayout();
 
+    // ---- cadena modular (v33) ----
+    enum ModuleId { M_PRE = 0, M_EQ, M_BUS, M_DEESS, M_FET, M_PULT, M_DENS, M_VT, M_LA, M_VM, M_AIR, M_RESO, M_COUNT };
+    static const char* moduleName (int id);
+    static const char* moduleOnParam (int id);
+    juce::Array<int> getChain() const;
+    void setChain (const juce::Array<int>& order);
+    std::atomic<float> grBus { 0.0f }, grVm { 0.0f }, grReso { 0.0f };
+    std::atomic<float> preDriveMeter { 0.0f };
+
     // Niveles para los medidores (el editor los lee y los pone a cero)
     std::atomic<float> inPeak[2] { { 0.0f }, { 0.0f } }, outPeak[2] { { 0.0f }, { 0.0f } };
     std::atomic<float> gr1176 { 0.0f }, grLA2A { 0.0f }, grDeess { 0.0f }, grGate { 0.0f };
@@ -317,7 +326,33 @@ public:
     }
 
 private:
+    std::array<std::atomic<int>, 16> chainAtom;
+    std::atomic<int> chainLen { 0 };
+    void syncChainFromState();
+
     using Filter = juce::dsp::IIR::Filter<float>;
+    // PRE-73
+    Filter preHp[2][2], preLf[2], preMid[2], preHf[2];
+    float preCache[8] = {};
+    orvdsp::AdaaTanh adaaPre[2]; orvdsp::Os2 osPre[2];
+    float preDc[2] = {};
+    // BUS-4K
+    Filter busF[2][4];
+    float busCache[10] = {};
+    float busEnv = 0.0f, busGr = 0.0f;
+    // VARI-MU
+    float vmEnv = 0.0f, vmGr = 0.0f, vmGrSlow = 0.0f, vmGrSlow2 = 0.0f;
+    orvdsp::AdaaTanh adaaVm[2];
+    // AIR
+    Filter airMidF[2], airHiF[2];
+    float airEnvM = 0.0f, airEnvH = 0.0f;
+    orvdsp::AdaaTanh adaaAir[2][2];
+    // RESO
+    static constexpr int resoN = 7;
+    Filter resoBp[2][resoN];
+    float resoEnv[resoN] = {}, resoGr[resoN] = {}, resoRef = 0.0f;
+    float resoCache[2] = { -1.0f, -1.0f };
+
     void updateEq(const float (&v)[44]);
     void updatePultec(const orvdsp::PultecSettings&);
     void updateVt(const float (&v)[11]);

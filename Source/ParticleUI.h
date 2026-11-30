@@ -1,0 +1,329 @@
+#pragma once
+#include <JuceHeader.h>
+#include "PluginProcessor.h"
+
+// Estética v33: fondo negro, líneas finas blancas y controles hechos de partículas.
+namespace pui
+{
+    inline juce::Font mono (float h, bool bold = false)
+    {
+        return juce::Font (juce::FontOptions (juce::Font::getDefaultMonospacedFontName(), h, bold ? juce::Font::bold : juce::Font::plain));
+    }
+
+    inline juce::Colour white (float a) { return juce::Colours::white.withAlpha (juce::jlimit (0.0f, 1.0f, a)); }
+
+    // ruido determinístico (las partículas no "tiemblan" al repintar si no cambia el valor)
+    struct Rng
+    {
+        uint32_t s;
+        explicit Rng (uint32_t seed) : s (seed * 2654435761u + 12345u) {}
+        float next() { s = s * 1664525u + 1013904223u; return (float) (s >> 8) / 16777216.0f; }
+        float gauss() { return (next() + next() + next() + next() - 2.0f) * 0.5f; }
+    };
+
+    inline void dot (juce::Graphics& g, float x, float y, float a, float sz = 1.0f)
+    {
+        g.setColour (white (a));
+        g.fillRect (x, y, sz, sz);
+    }
+
+    inline void text (juce::Graphics& g, const juce::String& s, float x, float y, float h, float a,
+                      juce::Justification j = juce::Justification::centred, bool bold = false, float w = 200.0f)
+    {
+        g.setFont (mono (h, bold));
+        g.setColour (white (a));
+        juce::Rectangle<float> r (x, y - h, w, h * 1.6f);
+        if (j == juce::Justification::centred) r = r.withX (x - w * 0.5f);
+        else if (j == juce::Justification::centredRight) r = r.withX (x - w);
+        g.drawText (s, r, j, false);
+    }
+
+    //==============================================================================
+    // Perilla de partículas: el arco se llena de puntitos hasta el valor; escala con los números del original.
+    class PKnob : public juce::Slider
+    {
+    public:
+        PKnob (juce::String nameIn, juce::StringArray scaleIn, float startDeg = -225.0f, float sweepDeg = 270.0f)
+            : name (std::move (nameIn)), scale (std::move (scaleIn)), a0 (startDeg), sweep (sweepDeg)
+        {
+            setSliderStyle (juce::Slider::RotaryHorizontalVerticalDrag);
+            setTextBoxStyle (juce::Slider::NoTextBox, false, 0, 0);
+            setMouseCursor (juce::MouseCursor::PointingHandCursor);
+            setVelocityBasedMode (false);
+            setMouseDragSensitivity (220);
+        }
+
+        bool stepped = false;        // por pasos: resalta el número elegido
+        float radiusScale = 1.0f;
+        std::function<juce::String (double)> valueText;
+
+        void paint (juce::Graphics& g) override
+        {
+            auto b = getLocalBounds().toFloat();
+            const float labH = 34.0f;
+            const float r = juce::jmin (b.getWidth() * 0.5f - 26.0f, (b.getHeight() - labH) * 0.5f - 20.0f) * radiusScale;
+            const float cx = b.getCentreX(), cy = b.getY() + (b.getHeight() - labH) * 0.5f;
+            const float s0 = juce::degreesToRadians (a0), s1 = s0 + juce::degreesToRadians (sweep);
+            const double norm = valueToProportionOfLength (getValue());
+            const float av = s0 + (s1 - s0) * (float) norm;
+            Rng rng ((uint32_t) (getName().hashCode() + (int) (norm * 1000.0)));
+
+            g.setColour (white (0.25f));
+            g.drawEllipse (cx - r, cy - r, r * 2, r * 2, 1.0f);
+
+            const int n = scale.size();
+            int sel = -1;
+            if (stepped && n > 1) sel = juce::roundToInt (norm * (n - 1));
+            for (int i = 0; i < n; ++i)
+            {
+                const float a = n > 1 ? s0 + (s1 - s0) * (float) i / (float) (n - 1) : s0;
+                const bool on = i == sel;
+                const float dx = std::cos (a), dy = std::sin (a);
+                dot (g, cx + (r + 7) * dx - (on ? 1.5f : 0.5f), cy + (r + 7) * dy - (on ? 1.5f : 0.5f), on ? 1.0f : 0.6f, on ? 3.0f : 1.6f);
+                if (scale[i].isNotEmpty())
+                    text (g, scale[i], cx + (r + 19) * dx, cy + (r + 19) * dy + 4, 9.0f, on ? 1.0f : 0.5f, juce::Justification::centred, on, 40.0f);
+                if (on)
+                    for (int k = 0; k < 70; ++k)
+                        dot (g, cx + (r + 7) * dx + rng.gauss() * 4.0f, cy + (r + 7) * dy + rng.gauss() * 4.0f, rng.next());
+            }
+
+            // arco de partículas
+            const int cnt = stepped ? 0 : (int) (700.0f * (float) norm * r / 40.0f);
+            for (int i = 0; i < cnt; ++i)
+            {
+                const float a = s0 + (av - s0) * rng.next();
+                const float rr = r + rng.gauss() * 3.0f;
+                dot (g, cx + rr * std::cos (a), cy + rr * std::sin (a), 0.15f + 0.85f * rng.next());
+            }
+            for (int i = 0; i < (int) (r * 6); ++i)
+            {
+                const float rr = r * 0.82f * std::sqrt (rng.next()), a = rng.next() * 6.2832f;
+                dot (g, cx + rr * std::cos (a), cy + rr * std::sin (a), 0.12f * rng.next());
+            }
+            g.setColour (white (0.95f));
+            g.drawLine (cx + r * 0.12f * std::cos (av), cy + r * 0.12f * std::sin (av), cx + r * 0.86f * std::cos (av), cy + r * 0.86f * std::sin (av), r > 30 ? 2.4f : 1.8f);
+            for (int k = 0; k < 60; ++k)
+                dot (g, cx + r * 0.86f * std::cos (av) + rng.gauss() * 2.5f, cy + r * 0.86f * std::sin (av) + rng.gauss() * 2.5f, rng.next());
+
+            text (g, name, cx, b.getBottom() - 18.0f, 10.0f, 0.85f, juce::Justification::centred, true, b.getWidth() + 40);
+            const auto vt = valueText ? valueText (getValue()) : getTextFromValue (getValue());
+            text (g, vt, cx, b.getBottom() - 3.0f, 12.0f, 1.0f, juce::Justification::centred, true, b.getWidth() + 40);
+        }
+
+    private:
+        juce::String name;
+        juce::StringArray scale;
+        float a0, sweep;
+    };
+
+    //==============================================================================
+    // Botón de texto: encendido = relleno de partículas.
+    class PButton : public juce::Button
+    {
+    public:
+        explicit PButton (const juce::String& t) : juce::Button (t)
+        {
+            setClickingTogglesState (true);
+            setMouseCursor (juce::MouseCursor::PointingHandCursor);
+        }
+        void paintButton (juce::Graphics& g, bool over, bool) override
+        {
+            auto b = getLocalBounds().toFloat().reduced (0.5f);
+            const bool on = getToggleState();
+            if (on)
+            {
+                Rng rng ((uint32_t) getButtonText().hashCode());
+                const int n = (int) (b.getWidth() * b.getHeight() * 0.55f);
+                for (int i = 0; i < n; ++i) dot (g, b.getX() + rng.next() * b.getWidth(), b.getY() + rng.next() * b.getHeight(), 0.2f + 0.75f * rng.next());
+            }
+            else
+            {
+                g.setColour (white (over ? 0.6f : 0.3f));
+                g.drawRect (b, 1.0f);
+            }
+            g.setFont (mono (10.5f, on));
+            g.setColour (on ? juce::Colours::black.withAlpha (0.85f) : white (over ? 0.95f : 0.65f));
+            if (on)
+            {   // texto legible sobre las partículas
+                g.setColour (juce::Colours::black.withAlpha (0.65f));
+                g.fillRect (b.withSizeKeepingCentre (juce::jmin (b.getWidth() - 6, (float) getButtonText().length() * 7.0f + 8), 14.0f));
+                g.setColour (white (1.0f));
+            }
+            g.drawText (getButtonText(), b, juce::Justification::centred);
+        }
+    };
+
+    //==============================================================================
+    // Grupo de opciones (una sola elegida) conectado a un parámetro de tipo choice.
+    class PChoice : public juce::Component
+    {
+    public:
+        PChoice (juce::RangedAudioParameter& p, juce::StringArray labelsIn, bool vertical = false)
+            : param (p), labels (std::move (labelsIn)), vert (vertical),
+              attach (p, [this] (float) { repaint(); })
+        {
+            attach.sendInitialUpdate();
+            setMouseCursor (juce::MouseCursor::PointingHandCursor);
+        }
+        void paint (juce::Graphics& g) override
+        {
+            const int n = labels.size(); if (n == 0) return;
+            const int sel = juce::roundToInt (param.convertFrom0to1 (param.getValue()));
+            for (int i = 0; i < n; ++i)
+            {
+                auto r = cell (i).reduced (2.0f);
+                if (i == sel)
+                {
+                    Rng rng ((uint32_t) (i * 77 + 3));
+                    const int cnt = (int) (r.getWidth() * r.getHeight() * 0.55f);
+                    for (int k = 0; k < cnt; ++k) dot (g, r.getX() + rng.next() * r.getWidth(), r.getY() + rng.next() * r.getHeight(), 0.2f + 0.75f * rng.next());
+                    g.setColour (juce::Colours::black.withAlpha (0.65f));
+                    g.fillRect (r.withSizeKeepingCentre (juce::jmin (r.getWidth() - 4, (float) labels[i].length() * 7.0f + 8), 14.0f));
+                }
+                else { g.setColour (white (0.3f)); g.drawRect (r, 1.0f); }
+                g.setFont (mono (10.5f, i == sel));
+                g.setColour (white (i == sel ? 1.0f : 0.6f));
+                g.drawText (labels[i], r, juce::Justification::centred);
+            }
+        }
+        void mouseDown (const juce::MouseEvent& e) override
+        {
+            for (int i = 0; i < labels.size(); ++i)
+                if (cell (i).contains (e.position)) { attach.setValueAsCompleteGesture ((float) i); repaint(); }
+        }
+    private:
+        juce::Rectangle<float> cell (int i) const
+        {
+            auto b = getLocalBounds().toFloat();
+            const int n = labels.size();
+            return vert ? juce::Rectangle<float> (b.getX(), b.getY() + b.getHeight() * i / n, b.getWidth(), b.getHeight() / n)
+                        : juce::Rectangle<float> (b.getX() + b.getWidth() * i / n, b.getY(), b.getWidth() / n, b.getHeight());
+        }
+        juce::RangedAudioParameter& param;
+        juce::StringArray labels;
+        bool vert;
+        juce::ParameterAttachment attach;
+    };
+
+    //==============================================================================
+    // VU de aguja (reducción de ganancia), hecho de líneas y partículas.
+    class PVu : public juce::Component
+    {
+    public:
+        PVu (juce::String lab, juce::StringArray sc, float maxDbIn) : label (std::move (lab)), scale (std::move (sc)), maxDb (maxDbIn) {}
+        void setDb (float db) { value += 0.35f * (db - value); repaint(); }
+        void paint (juce::Graphics& g) override
+        {
+            auto b = getLocalBounds().toFloat().reduced (1.0f);
+            g.setColour (white (0.2f)); g.drawRect (b, 1.0f);
+            const float cx = b.getCentreX(), cy = b.getBottom() + b.getHeight() * 0.1f, r = b.getHeight() * 0.82f;
+            const float a0 = -juce::MathConstants<float>::pi * 0.78f, a1 = -juce::MathConstants<float>::pi * 0.22f;
+            juce::Path arc; arc.addCentredArc (cx, cy, r, r, 0.0f, a0 + juce::MathConstants<float>::halfPi, a1 + juce::MathConstants<float>::halfPi, true);
+            g.setColour (white (0.35f)); g.strokePath (arc, juce::PathStrokeType (1.0f));
+            for (int i = 0; i < scale.size(); ++i)
+            {
+                const float a = a0 + (a1 - a0) * (float) i / (float) juce::jmax (1, scale.size() - 1);
+                dot (g, cx + r * std::cos (a) - 1, cy + r * std::sin (a) - 1, 0.9f, 2.0f);
+                text (g, scale[i], cx + (r + 13) * std::cos (a), cy + (r + 13) * std::sin (a) + 4, 9.0f, 0.55f, juce::Justification::centred, false, 30.0f);
+            }
+            // la aguja reposa a la derecha (0 dB de reducción) y cae hacia la izquierda
+            const float t = 1.0f - juce::jlimit (0.0f, 1.0f, value / maxDb);
+            const float a = a0 + (a1 - a0) * t;
+            Rng rng (7);
+            for (int i = 0; i < 380; ++i)
+            {
+                const float k = rng.next(), sp = (1.0f - k) * 3.5f;
+                dot (g, cx + r * k * std::cos (a) + rng.gauss() * sp, cy + r * k * std::sin (a) + rng.gauss() * sp, 0.3f * rng.next());
+            }
+            g.setColour (white (0.95f));
+            g.drawLine (cx, cy, cx + r * 1.02f * std::cos (a), cy + r * 1.02f * std::sin (a), 1.5f);
+            text (g, label, cx, b.getBottom() - 8, 9.5f, 0.6f, juce::Justification::centred, false, b.getWidth());
+            text (g, "-" + juce::String (value, 1) + " dB", b.getRight() - 6, b.getY() + 16, 10.0f, 0.85f, juce::Justification::centredRight, true, 80.0f);
+        }
+    private:
+        juce::String label; juce::StringArray scale; float maxDb; float value = 0.0f;
+    };
+
+    //==============================================================================
+    // Anillo reactivo a la voz: centro negro casi fijo, las partículas blancas respiran con cada banda.
+    class Ring : public juce::Component
+    {
+    public:
+        explicit Ring (OhRightVoxAudioProcessor& p) : proc (p), fft (11)
+        {
+            Rng rng (42);
+            for (int i = 0; i < numP; ++i) { th[i] = rng.next() * 6.2831853f; base[i] = rng.gauss() * 1.7f; spd[i] = 0.3f + rng.next(); }
+            setInterceptsMouseClicks (false, false);
+        }
+        bool small = false;
+        juce::String centreText;
+
+        void tick()
+        {
+            // últimas 2048 muestras de la entrada
+            const int w = proc.livePos.load (std::memory_order_acquire);
+            for (int i = 0; i < 2048; ++i)
+            {
+                int idx = w - 2048 + i; while (idx < 0) idx += OhRightVoxAudioProcessor::liveN;
+                buf[(size_t) i] = proc.liveBuf[idx % OhRightVoxAudioProcessor::liveN] * (0.5f - 0.5f * std::cos (6.2831853f * (float) i / 2047.0f));
+            }
+            std::fill (buf.begin() + 2048, buf.end(), 0.0f);
+            fft.performFrequencyOnlyForwardTransform (buf.data());
+            float rms = 0.0f;
+            for (int k = 0; k < bands; ++k)
+            {
+                const int lo = (int) std::pow (2.0, 1.5 + 8.4 * k / bands), hi = juce::jmax (lo + 1, (int) std::pow (2.0, 1.5 + 8.4 * (k + 1) / bands));
+                float m = 0.0f; for (int i = lo; i < hi && i < 1024; ++i) m = juce::jmax (m, buf[(size_t) i]);
+                const float v = juce::jlimit (0.0f, 1.0f, std::log1p (m) / 4.0f - 0.12f);
+                band[k] = juce::jmax (v, band[k] * 0.84f);
+                rms += band[k];
+            }
+            level = juce::jmax (rms / bands, level * 0.9f);
+            t += 1.0f / 30.0f;
+            repaint();
+        }
+
+        void paint (juce::Graphics& g) override
+        {
+            const int W = getWidth(), H = getHeight();
+            if (W <= 0 || H <= 0) return;
+            if (img.getWidth() != W || img.getHeight() != H) img = juce::Image (juce::Image::SingleChannel, W, H, true);
+            img.clear (img.getBounds());
+            {
+                juce::Image::BitmapData bd (img, juce::Image::BitmapData::readWrite);
+                const float cx = W * 0.5f, cy = H * 0.5f;
+                const float r0 = juce::jmin (W, H) * (small ? 0.30f : 0.26f);
+                const float sc = r0 / 160.0f;
+                const int n = small ? numP / 5 : numP;
+                for (int i = 0; i < n; ++i)
+                {
+                    float a = std::fmod (th[i], 6.2831853f); if (a < 0) a += 6.2831853f;
+                    const float m = std::abs (a / 3.14159265f - 1.0f);
+                    const float bv = band[juce::jlimit (0, bands - 1, (int) (m * (bands - 1)))];
+                    const float b = base[i];
+                    const float rad = (r0 + 16.0f * level * sc) + sc * (bv * 45.0f * std::abs (b) * 1.3f + b * (8.0f + 20.0f * bv)) + 3.0f * sc * std::sin (th[i] * 7.0f + t);
+                    const float ang = th[i] + t * 0.04f * spd[i];
+                    const int x = (int) (cx + rad * std::cos (ang)), y = (int) (cy + rad * std::sin (ang));
+                    if (x < 0 || y < 0 || x >= W || y >= H) continue;
+                    auto* px = bd.getPixelPointer (x, y);
+                    const int add = (int) (90.0f + 200.0f * bv);
+                    *px = (juce::uint8) juce::jmin (255, (int) *px + add);
+                }
+            }
+            g.setColour (juce::Colours::white);
+            g.drawImageAt (img, 0, 0, true);
+            if (centreText.isNotEmpty())
+                text (g, centreText, W * 0.5f, H * 0.5f + 4, small ? 8.0f : 10.0f, 0.5f, juce::Justification::centred, false, 120.0f);
+        }
+
+    private:
+        OhRightVoxAudioProcessor& proc;
+        juce::dsp::FFT fft;
+        std::array<float, 4096> buf {};
+        static constexpr int bands = 64, numP = 26000;
+        float band[bands] {};
+        float level = 0.0f, t = 0.0f;
+        float th[numP], base[numP], spd[numP];
+        juce::Image img;
+    };
+}
