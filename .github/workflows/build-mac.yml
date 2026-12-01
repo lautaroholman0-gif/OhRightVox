@@ -14,6 +14,11 @@ jobs:
         run: |
           cmake -S . -B build -DCMAKE_BUILD_TYPE=Release -DCMAKE_OSX_ARCHITECTURES="arm64;x86_64"
           cmake --build build --config Release --target OhRightVox_VST3 -j 4
+      - name: Validar con pluginval (si falla, no se publica)
+        run: |
+          curl -sL -o pv.zip https://github.com/Tracktion/pluginval/releases/latest/download/pluginval_macOS.zip
+          unzip -q pv.zip
+          ./pluginval.app/Contents/MacOS/pluginval --strictness-level 5 --validate-in-process --timeout-ms 300000 --validate build/OhRightVox_artefacts/Release/VST3/OhRightVox.vst3
       - name: Crear instalador .pkg y .dmg
         run: |
           mkdir -p root/Library/Audio/Plug-Ins/VST3 scripts dmg
