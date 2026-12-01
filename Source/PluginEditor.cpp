@@ -34,18 +34,17 @@ namespace
     int moduleFromText (const juce::String& t)
     {
         struct M { const char* k; int id; };
-        static const M ms[] = { { "pre", OhRightVoxAudioProcessor::M_PRE }, { "neve", OhRightVoxAudioProcessor::M_PRE }, { "73", OhRightVoxAudioProcessor::M_PRE },
-            { "eq", OhRightVoxAudioProcessor::M_EQ }, { "ecualizador", OhRightVoxAudioProcessor::M_EQ },
-            { "bus", OhRightVoxAudioProcessor::M_BUS }, { "ssl", OhRightVoxAudioProcessor::M_BUS },
+        static const M ms[] = { { "eq", OhRightVoxAudioProcessor::M_EQ }, { "ecualizador", OhRightVoxAudioProcessor::M_EQ },
+            
             { "de esser", OhRightVoxAudioProcessor::M_DEESS }, { "deesser", OhRightVoxAudioProcessor::M_DEESS }, { "eses", OhRightVoxAudioProcessor::M_DEESS },
             { "fet", OhRightVoxAudioProcessor::M_FET }, { "1176", OhRightVoxAudioProcessor::M_FET },
             { "tube 1a", OhRightVoxAudioProcessor::M_PULT }, { "pultec", OhRightVoxAudioProcessor::M_PULT },
-            { "multi", OhRightVoxAudioProcessor::M_DENS }, { "ott", OhRightVoxAudioProcessor::M_DENS },
+            
             { "tube 5", OhRightVoxAudioProcessor::M_VT }, { "vt 5", OhRightVoxAudioProcessor::M_VT },
             { "opto", OhRightVoxAudioProcessor::M_LA }, { "la 2a", OhRightVoxAudioProcessor::M_LA },
-            { "vari mu", OhRightVoxAudioProcessor::M_VM }, { "fairchild", OhRightVoxAudioProcessor::M_VM },
-            { "air", OhRightVoxAudioProcessor::M_AIR }, { "aire", OhRightVoxAudioProcessor::M_AIR },
-            { "reso", OhRightVoxAudioProcessor::M_RESO }, { "soothe", OhRightVoxAudioProcessor::M_RESO },
+            
+            
+            
             { "reverb", 20 }, { "delay", 21 }, { "doubler", 22 }, { "sfx", 22 } };
         for (auto& m : ms) if (t.contains (" " + juce::String (m.k) + " ")) return m.id;
         return -100;
@@ -149,7 +148,6 @@ void ModulePage::build (int id)
             knob ("output", "OUTPUT", { "-18", "", "", "0", "", "+12" }, 740, 190, 150, 150);
             knob ("gateThr", "GATE", { "-80", "", "", "", "-10" }, 740, 360, 150, 130);
             toggle ("gateBypass", "SIN GATE", 755, 500, 120, 24);
-            toggle ("hq", "HQ", 650, 500, 70, 24);
             break;
 
         case P::M_PRE:
@@ -381,7 +379,7 @@ void ModulePage::build (int id)
 
 void ModulePage::selectEqNode (int i)
 {
-    eqComps.clear(); eqSas.clear(); eqBas.clear();
+    eqSas.clear(); eqBas.clear(); eqComps.clear();   // primero los attachments, después los controles (si no, crashea)
     if (eq) eq->setSelected (i);
     const auto& nd = orv::EqGraph::node (i);
     auto mk = [this] (const char* id, const juce::String& lab, juce::StringArray sc, int x)
@@ -489,7 +487,7 @@ void ModuleList::paint (juce::Graphics& g)
         if (on) g.fillEllipse (138.0f, y - 8.0f, 6.0f, 6.0f); else g.drawEllipse (138.0f, y - 8.0f, 6.0f, 6.0f, 1.0f);
         if (dragFrom >= 0 && i == dragTo) { g.setColour (pui::white (0.5f)); g.drawLine (0, y - 15.0f, 150, y - 15.0f, 1.0f); }
     }
-    if (chain.size() < OhRightVoxAudioProcessor::M_COUNT)
+    if (chain.size() < 6)
         pui::text (g, "+ AGREGAR", 28, 24.0f + chain.size() * rowH + 16.0f, 10.0f, 0.45f, juce::Justification::centredLeft, false, 120);
     const int fy = 24 + (chain.size() + 1) * rowH + 22;
     pui::text (g, "FX", 0, (float) fy, 9.0f, 0.4f, juce::Justification::centredLeft, false, 100);
@@ -517,12 +515,13 @@ void ModuleList::mouseDown (const juce::MouseEvent& e)
         {
             juce::PopupMenu m;
             m.addItem (1, "Quitar de la cadena");
-            m.showMenuAsync (juce::PopupMenu::Options().withTargetComponent (this), [this, id] (int res)
+            orvShowMenu (m, juce::PopupMenu::Options().withTargetComponent (this), [safe = juce::Component::SafePointer<ModuleList> (this), id] (int res)
             {
-                if (res != 1) return;
+                if (res != 1 || safe == nullptr) return;
+                auto& proc = safe->proc; auto* self = safe.getComponent();
                 auto c = proc.getChain(); c.removeFirstMatchingValue (id);
                 if (c.isEmpty()) return;
-                proc.setChain (c); repaint();
+                proc.setChain (c); self->repaint();
             });
             return;
         }
@@ -537,16 +536,17 @@ void ModuleList::mouseDown (const juce::MouseEvent& e)
         dragFrom = dragTo = r; dragChain = chain;
         return;
     }
-    if (r == chain.size() && chain.size() < OhRightVoxAudioProcessor::M_COUNT)
+    if (r == chain.size() && chain.size() < 6)
     {
         juce::PopupMenu m;
         for (int id = 0; id < OhRightVoxAudioProcessor::M_COUNT; ++id)
-            if (! chain.contains (id)) m.addItem (id + 1, OhRightVoxAudioProcessor::moduleName (id));
-        m.showMenuAsync (juce::PopupMenu::Options().withTargetComponent (this), [this] (int res)
+            if (OhRightVoxAudioProcessor::isModuleAvailable (id) && ! chain.contains (id)) m.addItem (id + 1, OhRightVoxAudioProcessor::moduleName (id));
+        orvShowMenu (m, juce::PopupMenu::Options().withTargetComponent (this), [safe = juce::Component::SafePointer<ModuleList> (this)] (int res)
         {
-            if (res <= 0) return;
-            auto c = proc.getChain(); c.add (res - 1); proc.setChain (c); repaint();
-            if (onSelect) onSelect (res - 1);
+            if (res <= 0 || safe == nullptr) return;
+            auto& proc = safe->proc;
+            auto c = proc.getChain(); c.add (res - 1); proc.setChain (c); safe->repaint();
+            if (safe->onSelect) safe->onSelect (res - 1);
         });
         return;
     }
@@ -644,6 +644,7 @@ OhRightVoxAudioProcessorEditor::~OhRightVoxAudioProcessorEditor() { stopTimer();
 
 void OhRightVoxAudioProcessorEditor::openPage (int id)
 {
+    if (id >= 0 && id < OhRightVoxAudioProcessor::M_COUNT && ! OhRightVoxAudioProcessor::isModuleAvailable (id)) id = -1;
     currentPage = id;
     list.selected = id;
     page = std::make_unique<ModulePage> (proc, id);
@@ -753,8 +754,17 @@ void OhRightVoxAudioProcessorEditor::presetMenu()
     m.addItem (1000, "GUARDAR PRESET...");
     if (! fac[juce::jmax (0, names.indexOf (proc.getPresetName()))] && names.contains (proc.getPresetName()))
         m.addItem (1001, "BORRAR \"" + proc.getPresetName() + "\"");
-    m.showMenuAsync (juce::PopupMenu::Options().withTargetComponent (this).withTargetScreenArea (localAreaToGlobal (presetArea)),
-                     [this, names] (int r)
+    orvShowMenu (m, juce::PopupMenu::Options().withTargetComponent (this).withTargetScreenArea (localAreaToGlobal (presetArea)),
+                     [safe = juce::Component::SafePointer<OhRightVoxAudioProcessorEditor> (this), names] (int r)
+    {
+        auto* self = safe.getComponent();
+        if (self == nullptr) return;   // la ventana del plugin se cerró con el menú abierto
+        self->presetMenuResult (r, names);
+    });
+}
+
+void OhRightVoxAudioProcessorEditor::presetMenuResult (int r, const juce::StringArray& names)
+{
     {
         if (r > 0 && r <= names.size()) loadPresetByName (names[r - 1]);
         else if (r == 1000)
@@ -762,13 +772,15 @@ void OhRightVoxAudioProcessorEditor::presetMenu()
             auto* w = new juce::AlertWindow ("Guardar preset", juce::String (juce::CharPointer_UTF8 ("Nombre del preset (podés usar el nombre del artista o la canción):")), juce::MessageBoxIconType::NoIcon, this);
             w->addTextEditor ("n", proc.getPresetName());
             w->addButton ("GUARDAR", 1); w->addButton ("CANCELAR", 0);
-            w->enterModalState (true, juce::ModalCallbackFunction::create ([this, w] (int res)
+            juce::Component::SafePointer<OhRightVoxAudioProcessorEditor> safe (this);
+            auto* pr = &proc;
+            w->enterModalState (true, juce::ModalCallbackFunction::create ([safe, pr, w] (int res)
             {
-                if (res == 1) { proc.saveUserPreset (w->getTextEditorContents ("n")); repaint(); }
+                if (res == 1) { pr->saveUserPreset (w->getTextEditorContents ("n")); if (safe != nullptr) safe->repaint(); }
             }), true);
         }
         else if (r == 1001) { proc.deleteUserPreset (proc.getPresetName()); repaint(); }
-    });
+    }
 }
 
 void OhRightVoxAudioProcessorEditor::showReply (const juce::String& s)

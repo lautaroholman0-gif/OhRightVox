@@ -296,6 +296,8 @@ public:
 
     // ---- cadena modular (v33) ----
     enum ModuleId { M_PRE = 0, M_EQ, M_BUS, M_DEESS, M_FET, M_PULT, M_DENS, M_VT, M_LA, M_VM, M_AIR, M_RESO, M_COUNT };
+    // módulos que se usan (los demás quedan solo por compatibilidad con proyectos viejos y no suenan)
+    static bool isModuleAvailable (int id) { return id == M_EQ || id == M_DEESS || id == M_FET || id == M_PULT || id == M_VT || id == M_LA; }
     static const char* moduleName (int id);
     static const char* moduleOnParam (int id);
     juce::Array<int> getChain() const;

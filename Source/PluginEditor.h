@@ -1,5 +1,13 @@
 #pragma once
 #include <JuceHeader.h>
+
+// En las pruebas automáticas no se abren ventanas: se elige una opción del menú directamente.
+inline std::function<int (const juce::PopupMenu&)> orvMenuOverride;
+inline void orvShowMenu (juce::PopupMenu& m, const juce::PopupMenu::Options& o, std::function<void (int)> cb)
+{
+    if (orvMenuOverride) { cb (orvMenuOverride (m)); return; }
+    m.showMenuAsync (o, std::move (cb));
+}
 #include "PluginProcessor.h"
 #include "UIComponents.h"
 #include "ParticleUI.h"
@@ -79,6 +87,7 @@ public:
 private:
     void timerCallback() override;
     void openPage (int id);
+    void presetMenuResult (int r, const juce::StringArray& names);
     void runCommand (juce::String cmd);
     void showReply (const juce::String& s);
     juce::StringArray presetNames (juce::Array<bool>* isFactory = nullptr) const;
