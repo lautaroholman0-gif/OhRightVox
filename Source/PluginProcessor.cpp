@@ -45,7 +45,7 @@ void OhRightVoxAudioProcessor::setChain(const juce::Array<int>& order)
     juce::Array<int> o;
     for (int v : order) if (isModuleAvailable(v) && ! o.contains(v)) o.add(v);
     if (order.isEmpty())
-        o = { M_EQ, M_DEESS, M_FET, M_PULT, M_VT, M_LA };
+        o = { M_EQ, M_BUS, M_DEESS, M_FET, M_PULT, M_DENS, M_VT, M_LA, M_VM, M_AIR, M_RESO };
     juce::StringArray sa;
     for (int i = 0; i < o.size() && i < 16; ++i) { chainAtom[(size_t) i].store(o[i]); sa.add(juce::String(o[i])); }
     chainLen.store(juce::jmin(16, o.size()));
@@ -213,17 +213,18 @@ juce::AudioProcessorValueTreeState::ParameterLayout OhRightVoxAudioProcessor::cr
     // TUBE-5 EQ
     layout.add(std::make_unique<APB>("vtOn", "Tube-5 On", false));
     layout.add(std::make_unique<APC>("vtLoCutF", "Tube-5 Low Cut Freq", juce::StringArray { "30", "40", "100", "400" }, 1));
-    layout.add(std::make_unique<APF>("vtLoCut", "Tube-5 Low Cut", juce::NormalisableRange<float>(0.0f, 18.0f, 0.1f), 0.0f));
+    layout.add(std::make_unique<APF>("vtLoCut", "Tube-5 Low Cut", juce::NormalisableRange<float>(0.0f, 18.0f, 1.0f), 0.0f));
     layout.add(std::make_unique<APC>("vtLoBoostF", "Tube-5 Low Boost Freq", juce::StringArray { "20", "40", "60", "100", "140" }, 4));
-    layout.add(std::make_unique<APF>("vtLoBoost", "Tube-5 Low Boost", juce::NormalisableRange<float>(0.0f, 16.0f, 0.1f), 0.0f));
+    layout.add(std::make_unique<APF>("vtLoBoost", "Tube-5 Low Boost", juce::NormalisableRange<float>(0.0f, 16.0f, 1.0f), 0.0f));
     layout.add(std::make_unique<APC>("vtMidF", "Tube-5 Mid Cut Freq", juce::StringArray { "200", "300", "400", "500", "600", "700", "1.5k", "3k" }, 0));
-    layout.add(std::make_unique<APF>("vtMid", "Tube-5 Mid Cut", juce::NormalisableRange<float>(0.0f, 16.0f, 0.1f), 0.0f));
+    layout.add(std::make_unique<APF>("vtMid", "Tube-5 Mid Cut", juce::NormalisableRange<float>(0.0f, 16.0f, 1.0f), 0.0f));
     layout.add(std::make_unique<APC>("vtHiBoostF", "Tube-5 High Boost Freq", juce::StringArray { "4k", "5k", "8k", "10k", "12k", "16k" }, 4));
-    layout.add(std::make_unique<APF>("vtHiBoost", "Tube-5 High Boost", juce::NormalisableRange<float>(0.0f, 14.0f, 0.1f), 0.0f));
+    layout.add(std::make_unique<APF>("vtHiBoost", "Tube-5 High Boost", juce::NormalisableRange<float>(0.0f, 14.0f, 1.0f), 0.0f));
     layout.add(std::make_unique<APF>("vtHfQ", "Tube-5 HF Q", juce::NormalisableRange<float>(0.6f, 1.7f, 0.01f), 0.8f));
     layout.add(std::make_unique<APC>("vtHiCutF", "Tube-5 High Cut Freq", juce::StringArray { "1.7k", "4k", "10k", "28k" }, 1));
-    layout.add(std::make_unique<APF>("vtHiCut", "Tube-5 High Cut", juce::NormalisableRange<float>(0.0f, 14.0f, 0.1f), 0.0f));
-    layout.add(std::make_unique<APF>("vtIn", "Tube-5 Input Level", juce::NormalisableRange<float>(-9.0f, 9.0f, 0.1f), 0.0f));
+    layout.add(std::make_unique<APF>("vtHiCut", "Tube-5 High Cut", juce::NormalisableRange<float>(0.0f, 14.0f, 1.0f), 0.0f));
+    layout.add(std::make_unique<APF>("vtIn", "Tube-5 Input Level", juce::NormalisableRange<float>(-9.0f, 9.0f, 1.0f), 0.0f));
+    layout.add(std::make_unique<APB>("vtTube", "Tube-5 Tubes", true));
     layout.add(std::make_unique<APF>("delayDuck", "Delay Duck", juce::NormalisableRange<float>(0.0f, 100.0f, 0.1f), 0.0f));
     layout.add(std::make_unique<APB>("bypass", "Bypass", false));
 
@@ -609,7 +610,7 @@ void OhRightVoxAudioProcessor::processBlock(juce::AudioBuffer<float>& buffer, ju
 
     // TUBE-5 EQ (después del DENSITY, antes del OPTO)
     const bool vtOn = P("vtOn") > 0.5f;
-    float vtGainIn = 1.0f;
+    float vtGainIn = 1.0f; bool vtTubes = true;
     if (vtOn)
     {
         static const float lcF[4] = { 30.0f, 40.0f, 100.0f, 400.0f };
@@ -623,6 +624,7 @@ void OhRightVoxAudioProcessor::processBlock(juce::AudioBuffer<float>& buffer, ju
                                hcF[idx("vtHiCutF", 4)], P("vtHiCut") };
         updateVt(vv);
         vtGainIn = juce::Decibels::decibelsToGain(P("vtIn"));
+        vtTubes = P("vtTube") > 0.5f;
     }
     const float duckAmt = P("delayDuck") * 0.01f;
     const float duckDet = std::exp(-1.0f / (0.05f * sr));
@@ -992,18 +994,27 @@ void OhRightVoxAudioProcessor::processBlock(juce::AudioBuffer<float>& buffer, ju
                 {
                     for (int c = 0; c < numCh; ++c)
                     {
-                        // válvula: más INPUT LEVEL = más calor (saturación suave con armónicos pares, ADAA)
-                        float x = s[c] * vtGainIn;
-                        if (hq) { float xd; x = osVt[c].process(x, [](float v) { return (std::tanh(v * 1.2f + 0.12f) - 0.11943f) / 1.2f; }, xd); }
-                        else x = (adaaVt[c].process(x * 1.2f + 0.12f) - 0.11943f) / 1.2f;
-                        // acople de corriente alterna (como el equipo real): saca el continuo y los infragraves que genera la válvula
-                        vtDc[c][0] += vtDcA * (x - vtDc[c][0]); x -= vtDc[c][0];
-                        vtDc[c][1] += vtDcA * (x - vtDc[c][1]); x -= vtDc[c][1];
+                        // como el VT-5 (y el Ruby): válvula de entrada -> EQ pasivo LC -> válvula de salida.
+                        // INPUT LEVEL cambia cuánto se calienta la válvula, no el volumen (ganancia de entrada y salida enlazadas).
+                        float x = s[c];
+                        if (vtTubes)
+                        {
+                            x *= vtGainIn;
+                            float xd; x = osVt[c].process(x, [](float v) { return (std::tanh(v * 1.2f + 0.12f) - 0.11943f) / 1.2f; }, xd);
+                            vtDc[c][0] += vtDcA * (x - vtDc[c][0]); x -= vtDc[c][0];
+                        }
                         x = vtLoCut[c].processSample(x);
                         x = vtLoBoost[c].processSample(x);
                         x = vtMid[c].processSample(x);
                         x = vtHiBoost[c].processSample(x);
                         x = vtHiCut[c].processSample(x);
+                        if (vtTubes)
+                        {
+                            // válvula de salida: más suave, redondea lo que el EQ levantó (por eso nunca suena áspero)
+                            x = adaaVt[c].process(x * 0.6f + 0.06f) / 0.6f - 0.0599f / 0.6f;
+                            vtDc[c][1] += vtDcA * (x - vtDc[c][1]); x -= vtDc[c][1];
+                            x /= vtGainIn;
+                        }
                         s[c] = x;
                     }
                 }

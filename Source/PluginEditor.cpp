@@ -35,16 +35,17 @@ namespace
     {
         struct M { const char* k; int id; };
         static const M ms[] = { { "eq", OhRightVoxAudioProcessor::M_EQ }, { "ecualizador", OhRightVoxAudioProcessor::M_EQ },
-            
+            { "bus", OhRightVoxAudioProcessor::M_BUS }, { "ssl", OhRightVoxAudioProcessor::M_BUS },
             { "de esser", OhRightVoxAudioProcessor::M_DEESS }, { "deesser", OhRightVoxAudioProcessor::M_DEESS }, { "eses", OhRightVoxAudioProcessor::M_DEESS },
             { "fet", OhRightVoxAudioProcessor::M_FET }, { "1176", OhRightVoxAudioProcessor::M_FET },
             { "tube 1a", OhRightVoxAudioProcessor::M_PULT }, { "pultec", OhRightVoxAudioProcessor::M_PULT },
-            
+            { "multi", OhRightVoxAudioProcessor::M_DENS }, { "ott", OhRightVoxAudioProcessor::M_DENS },
             { "tube 5", OhRightVoxAudioProcessor::M_VT }, { "vt 5", OhRightVoxAudioProcessor::M_VT },
             { "opto", OhRightVoxAudioProcessor::M_LA }, { "la 2a", OhRightVoxAudioProcessor::M_LA },
-            
-            
-            
+            { "vari mu", OhRightVoxAudioProcessor::M_VM }, { "fairchild", OhRightVoxAudioProcessor::M_VM },
+            { "air", OhRightVoxAudioProcessor::M_AIR }, { "aire", OhRightVoxAudioProcessor::M_AIR },
+            { "reso", OhRightVoxAudioProcessor::M_RESO }, { "soothe", OhRightVoxAudioProcessor::M_RESO },
+            { "ruby", OhRightVoxAudioProcessor::M_VT },
             { "reverb", 20 }, { "delay", 21 }, { "doubler", 22 }, { "sfx", 22 } };
         for (auto& m : ms) if (t.contains (" " + juce::String (m.k) + " ")) return m.id;
         return -100;
@@ -282,6 +283,7 @@ void ModulePage::build (int id)
             knob ("vtHfQ", "HF Q", { ".6", "", "", "", "1.7" }, 270, 300, 120, 150);
             knob ("vtHiCutF", "HIGH CUT", { "1.7k", "4k", "10k", "28k" }, 430, 300, 140, 150, true, -200.0f, 220.0f);
             knob ("vtHiCut", "CUT", { "0", "", "", "", "14" }, 570, 300, 120, 150);
+            toggle ("vtTube", "TUBES", 775, 340, 120, 24);
             break;
         }
 
@@ -487,7 +489,7 @@ void ModuleList::paint (juce::Graphics& g)
         if (on) g.fillEllipse (138.0f, y - 8.0f, 6.0f, 6.0f); else g.drawEllipse (138.0f, y - 8.0f, 6.0f, 6.0f, 1.0f);
         if (dragFrom >= 0 && i == dragTo) { g.setColour (pui::white (0.5f)); g.drawLine (0, y - 15.0f, 150, y - 15.0f, 1.0f); }
     }
-    if (chain.size() < 6)
+    if (chain.size() < OhRightVoxAudioProcessor::M_COUNT - 1)
         pui::text (g, "+ AGREGAR", 28, 24.0f + chain.size() * rowH + 16.0f, 10.0f, 0.45f, juce::Justification::centredLeft, false, 120);
     const int fy = 24 + (chain.size() + 1) * rowH + 22;
     pui::text (g, "FX", 0, (float) fy, 9.0f, 0.4f, juce::Justification::centredLeft, false, 100);
@@ -536,7 +538,7 @@ void ModuleList::mouseDown (const juce::MouseEvent& e)
         dragFrom = dragTo = r; dragChain = chain;
         return;
     }
-    if (r == chain.size() && chain.size() < 6)
+    if (r == chain.size() && chain.size() < OhRightVoxAudioProcessor::M_COUNT - 1)
     {
         juce::PopupMenu m;
         for (int id = 0; id < OhRightVoxAudioProcessor::M_COUNT; ++id)
