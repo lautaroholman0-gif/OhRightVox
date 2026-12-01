@@ -37,6 +37,7 @@ namespace
         static const M ms[] = { { "eq", OhRightVoxAudioProcessor::M_EQ }, { "ecualizador", OhRightVoxAudioProcessor::M_EQ },
             { "bus", OhRightVoxAudioProcessor::M_BUS }, { "ssl", OhRightVoxAudioProcessor::M_BUS },
             { "de esser", OhRightVoxAudioProcessor::M_DEESS }, { "deesser", OhRightVoxAudioProcessor::M_DEESS }, { "eses", OhRightVoxAudioProcessor::M_DEESS },
+            { "new york", OhRightVoxAudioProcessor::M_NY }, { "paralela", OhRightVoxAudioProcessor::M_NY }, { "ny", OhRightVoxAudioProcessor::M_NY },
             { "fet", OhRightVoxAudioProcessor::M_FET }, { "1176", OhRightVoxAudioProcessor::M_FET },
             { "tube 1a", OhRightVoxAudioProcessor::M_PULT }, { "pultec", OhRightVoxAudioProcessor::M_PULT },
             { "multi", OhRightVoxAudioProcessor::M_DENS }, { "ott", OhRightVoxAudioProcessor::M_DENS },
@@ -236,6 +237,20 @@ void ModulePage::build (int id)
             knob ("c76Atk", "ATTACK", { "7", "6", "5", "4", "3", "2", "1" }, 780, 60, 115, 150);
             knob ("c76Rel", "RELEASE", { "7", "6", "5", "4", "3", "2", "1" }, 780, 230, 115, 150);
             note = "ALL = todos los botones apretados";
+            break;
+        }
+
+        case P::M_NY:
+        {
+            title = "NY-76"; sub = juce::String (juce::CharPointer_UTF8 ("COMPRESIÓN PARALELA · NEW YORK")); origin = "1176 EN PARALELO";
+            vu ("GAIN REDUCTION", { "20", "10", "7", "5", "3", "1", "0" }, 20.0f, takeGr (proc.grNy), 20, 80, 250, 170);
+            choice ("nyRatio", { "4", "8", "12", "20", "ALL" }, 295, 80, 52, 200, true);
+            knob ("nyIn", "INPUT", { juce::String (juce::CharPointer_UTF8 ("∞")), "48", "42", "36", "30", "24", "18", "12", "6", "0" }, 370, 70, 200, 230);
+            knob ("nyOut", "OUTPUT", { "-24", "", "-12", "", "0", "+12" }, 580, 70, 200, 230);
+            knob ("nyAtk", "ATTACK", { "7", "6", "5", "4", "3", "2", "1" }, 780, 60, 115, 150);
+            knob ("nyRel", "RELEASE", { "7", "6", "5", "4", "3", "2", "1" }, 780, 230, 115, 150);
+            knob ("nyMix", "MIX", pct, 40, 280, 200, 200);
+            note = juce::String (juce::CharPointer_UTF8 ("MIX = cuánto de la voz aplastada se suma a la voz sin comprimir"));
             break;
         }
 

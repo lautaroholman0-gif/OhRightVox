@@ -204,6 +204,63 @@ namespace orvdsp
         void reset() { xp = Fp = 0.0f; }
     };
 
+    // ---- compresor FET estilo 1176 (UAD): el INPUT es ganancia contra un umbral fijo ----
+    // Subir INPUT comprime más Y levanta el nivel (como el equipo); OUTPUT es la ganancia de salida.
+    struct Fet76
+    {
+        struct Params { float inG = 1.0f, thrDb = -20.0f, ratio = 4.0f, knee = 6.0f, atkF = 0, atkS = 0, relF = 0, relS = 0, outG = 1.0f, grit = 0.05f; bool all = false; };
+        static Params make (float inKnob, int ratioIdx, float atkMs, float relMs, float outDb, float sr)
+        {
+            static const float ratios[5] = { 4.0f, 8.0f, 12.0f, 20.0f, 20.0f };
+            Params p;
+            p.all = ratioIdx == 4;
+            const float inDb = (inKnob - 33.3f) * 0.45f;            // 33 = 0 dB, 100 = +30 dB
+            p.inG = juce::Decibels::decibelsToGain (inDb);
+            p.thrDb = p.all ? -18.0f : -14.0f;
+            p.ratio = ratios[juce::jlimit (0, 4, ratioIdx)];
+            p.knee = p.all ? 2.0f : 5.0f;                             // el FET tiene rodilla bastante dura
+            const float a = atkMs * (p.all ? 0.5f : 1.0f), r = relMs * (p.all ? 0.6f : 1.0f);
+            p.atkF = std::exp (-1.0f / (juce::jmax (0.01f, a) * 0.001f * sr));
+            p.atkS = std::exp (-1.0f / (juce::jmax (0.01f, a) * 6.0f * 0.001f * sr));
+            p.relF = std::exp (-1.0f / (juce::jmax (15.0f, r * 0.2f) * 0.001f * sr));
+            p.relS = std::exp (-1.0f / (r * 0.001f * sr));
+            p.outG = juce::Decibels::decibelsToGain (outDb);
+            p.grit = juce::jlimit (0.03f, 0.35f, 0.04f + 0.006f * juce::jmax (0.0f, inDb)) * (p.all ? 1.8f : 1.0f);
+            return p;
+        }
+        float st = 0.0f, stF = 0.0f, stS = 0.0f;
+        Os2 os[2];
+        float dry[2][8] {}; int dp = 0;
+        void reset() { st = stF = stS = 0.0f; for (auto& o : os) o = {}; for (auto& d : dry) for (auto& v : d) v = 0.0f; dp = 0; }
+        // procesa una muestra estéreo; mix < 1 mezcla con la señal sin comprimir (alineada en tiempo)
+        void process (float* s, int numCh, const Params& p, float mix = 1.0f)
+        {
+            float pk = std::abs (s[0]) * p.inG;
+            if (numCh > 1) pk = juce::jmax (pk, std::abs (s[1]) * p.inG);
+            const float over = juce::Decibels::gainToDecibels (pk, -100.0f) - p.thrDb;
+            const float rEff = p.ratio * (1.0f + 0.03f * st);
+            const float slope = 1.0f - 1.0f / rEff;
+            float target = 0.0f;
+            if (2.0f * over > p.knee) target = over * slope;
+            else if (2.0f * over > -p.knee) { const float t = over + p.knee * 0.5f; target = slope * t * t / (2.0f * p.knee); }
+            stF = target + (target > stF ? p.atkF : p.relF) * (stF - target);
+            stS = target + (target > stS ? p.atkS : p.relS) * (stS - target);
+            st = juce::jmax (stF, stS);
+            const float g = p.inG * juce::Decibels::decibelsToGain (-st) * p.outG;
+            const float depth = juce::jlimit (0.0f, 1.0f, st / 12.0f);
+            const float grit = p.grit * (0.6f + 0.8f * depth);
+            for (int c = 0; c < numCh; ++c)
+            {
+                float xd; const float y = os[c].process (s[c] * g, [] (float v) { return 0.5f * std::tanh (2.0f * v); }, xd);
+                const float wet = xd + grit * (y - xd);
+                dry[c][dp] = s[c];
+                const float d = dry[c][(dp + 8 - Os2::delay) % 8];
+                s[c] = mix >= 1.0f ? wet : d * (1.0f - mix) + wet * mix;
+            }
+            dp = (dp + 1) % 8;
+        }
+    };
+
     inline float lowFreqHz(int i)     { static const float f[4] = { 20.0f, 30.0f, 60.0f, 100.0f }; return f[juce::jlimit(0, 3, i)]; }
     inline float hiBoostHz(int i)     { static const float f[7] = { 3000.0f, 4000.0f, 5000.0f, 8000.0f, 10000.0f, 12000.0f, 16000.0f }; return f[juce::jlimit(0, 6, i)]; }
     inline float hiAttenHz(int i)     { static const float f[3] = { 5000.0f, 10000.0f, 20000.0f }; return f[juce::jlimit(0, 2, i)]; }
@@ -295,14 +352,14 @@ public:
     static juce::AudioProcessorValueTreeState::ParameterLayout createParameterLayout();
 
     // ---- cadena modular (v33) ----
-    enum ModuleId { M_PRE = 0, M_EQ, M_BUS, M_DEESS, M_FET, M_PULT, M_DENS, M_VT, M_LA, M_VM, M_AIR, M_RESO, M_COUNT };
+    enum ModuleId { M_PRE = 0, M_EQ, M_BUS, M_DEESS, M_FET, M_PULT, M_DENS, M_VT, M_LA, M_VM, M_AIR, M_RESO, M_NY, M_COUNT };
     // módulos que se usan (los demás quedan solo por compatibilidad con proyectos viejos y no suenan)
     static bool isModuleAvailable (int id) { return id > M_PRE && id < M_COUNT; }   // todos menos el PRE-73
     static const char* moduleName (int id);
     static const char* moduleOnParam (int id);
     juce::Array<int> getChain() const;
     void setChain (const juce::Array<int>& order);
-    std::atomic<float> grBus { 0.0f }, grVm { 0.0f }, grReso { 0.0f };
+    std::atomic<float> grBus { 0.0f }, grVm { 0.0f }, grReso { 0.0f }, grNy { 0.0f };
     std::atomic<float> preDriveMeter { 0.0f };
 
     // Niveles para los medidores (el editor los lee y los pone a cero)
@@ -382,7 +439,8 @@ private:
     int hpfStages = 1;
     float laMs = 0.0f;
     float vtDc[2][2] = {};
-    float state1176 = 0.0f, stF1176 = 0.0f, stS1176 = 0.0f, stateLA = 0.0f;   // reducción de ganancia actual (dB)
+    float state1176 = 0.0f, stF1176 = 0.0f, stS1176 = 0.0f, stateLA = 0.0f;
+    orvdsp::Fet76 fetMain, fetNy;   // reducción de ganancia actual (dB)
     orvdsp::Os2 osColor[2], osFet[2], osVt[2], osTape[2], osDly[2];
     orvdsp::AdaaTanh adaaRadio[2], adaaRadio2[2];
     float radioEnv[2] = {}, radioDc[2] = {};
