@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.22)
-project(OhRightVox VERSION 0.3.3)
+project(OhRightVox VERSION 0.3.4)
 
 # JUCE se descarga solo al compilar; no hace falta Projucer.
 include(FetchContent)
@@ -64,4 +64,9 @@ if(ORV_TESTS)
   target_include_directories(orv_snap PRIVATE $<TARGET_PROPERTY:OhRightVox,INCLUDE_DIRECTORIES>)
   target_compile_features(orv_snap PRIVATE cxx_std_17)
   target_link_libraries(orv_snap PRIVATE OhRightVox)
+  add_executable(orv_stress tests/stress.cpp)
+  target_compile_definitions(orv_stress PRIVATE $<TARGET_PROPERTY:OhRightVox,COMPILE_DEFINITIONS>)
+  target_include_directories(orv_stress PRIVATE $<TARGET_PROPERTY:OhRightVox,INCLUDE_DIRECTORIES>)
+  target_compile_features(orv_stress PRIVATE cxx_std_17)
+  target_link_libraries(orv_stress PRIVATE OhRightVox)
 endif()
