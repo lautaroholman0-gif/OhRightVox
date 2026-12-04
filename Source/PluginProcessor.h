@@ -367,7 +367,8 @@ public:
     void loadFactoryPreset(int index);
     juce::String getPresetName() const;
     void setPresetName(const juce::String& name);
-    static juce::AudioProcessorValueTreeState::ParameterLayout createParameterLayout();
+    static juce::AudioProcessorValueTreeState::ParameterLayout createParameterLayout(bool withCopyParams = true);
+    static bool isCopyableParam(const juce::String& id);
 
     // ---- cadena modular (v33) ----
     enum ModuleId { M_PRE = 0, M_EQ, M_BUS, M_DEESS, M_FET, M_PULT, M_DENS, M_VT, M_LA, M_VM, M_AIR, M_RESO, M_NY, M_COUNT };
@@ -527,6 +528,33 @@ private:
     float dEq[2][4] = {};                  // filtros de tono del delay (low cut / high cut, 12 dB/oct)
     Filter revLo[2], revHi[2];             // tono extra de la reverb
     float lfoPhase = 0.0f;
+
+    // copias: los parámetros que ve el DAW (automatizables) son los del motor principal con prefijo c2_ / c3_.
+    // La copia los lee de ahí para sonar, y su página se mantiene sincronizada en las dos direcciones.
+    juce::AudioProcessorValueTreeState* paramParent = nullptr;
+    juce::String copyPrefix;
+    bool copySoloActive = false, copyListenActive = false;
+    struct Fwd : juce::AudioProcessorParameter::Listener   // copia un parámetro a otro (valor y, si corresponde, gestos)
+    {
+        juce::AudioProcessorParameter *src, *dst; bool gestures;
+        Fwd(juce::AudioProcessorParameter* s, juce::AudioProcessorParameter* d, bool g) : src(s), dst(d), gestures(g) { src->addListener(this); }
+        ~Fwd() override { src->removeListener(this); }
+        void parameterValueChanged(int, float) override
+        {
+            static thread_local int depth = 0;   // sin ida y vuelta infinita (los de pasos redondean el valor)
+            if (depth > 0) return;
+            const float sv = src->getValue();
+            if (std::abs(dst->getValue() - sv) > 1.0e-6f) { ++depth; dst->setValueNotifyingHost(sv); --depth; }
+        }
+        void parameterGestureChanged(int, bool starting) override { if (! gestures) return; if (starting) dst->beginChangeGesture(); else dst->endChangeGesture(); }
+    };
+    struct Link
+    {
+        Fwd up, down;   // up: página de la copia -> parámetro del DAW (con gestos, así se graba la automatización); down: DAW -> página
+        Link(juce::AudioProcessorParameter* copyP, juce::AudioProcessorParameter* hostP) : up(copyP, hostP, true), down(hostP, copyP, false) {}
+    };
+    std::vector<std::unique_ptr<Link>> links;
+    void syncCopiesFromHostParams();
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR(OhRightVoxAudioProcessor)
 };

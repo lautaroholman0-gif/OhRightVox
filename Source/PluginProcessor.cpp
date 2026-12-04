@@ -15,12 +15,44 @@ OhRightVoxAudioProcessor::OhRightVoxAudioProcessor(bool isCopyEngine)
     : AudioProcessor(BusesProperties()
         .withInput("Input", juce::AudioChannelSet::stereo(), true)
         .withOutput("Output", juce::AudioChannelSet::stereo(), true)),
-      parameters(*this, nullptr, "PARAMETERS", createParameterLayout()),
+      parameters(*this, nullptr, "PARAMETERS", createParameterLayout(! isCopyEngine)),
       isCopy(isCopyEngine)
 {
     setChain({});   // orden por defecto
     if (! isCopy)
-        for (auto& c : copies) c = std::make_unique<OhRightVoxAudioProcessor>(true);
+    {
+        for (int k = 0; k < numCopies; ++k)
+        {
+            auto& c = copies[(size_t) k];
+            c = std::make_unique<OhRightVoxAudioProcessor>(true);
+            c->paramParent = &parameters;
+            c->copyPrefix = "c" + juce::String(k + 2) + "_";
+            for (auto* prm : c->getParameters())
+                if (auto* rp = dynamic_cast<juce::RangedAudioParameter*>(prm))
+                    if (isCopyableParam(rp->paramID))
+                        if (auto* hp = parameters.getParameter(c->copyPrefix + rp->paramID))
+                            links.push_back(std::make_unique<Link>(rp, hp));
+        }
+        syncCopiesFromHostParams();
+    }
+}
+
+bool OhRightVoxAudioProcessor::isCopyableParam(const juce::String& id)
+{
+    static const char* pre[] = { "hpf", "lpf", "eq", "deess", "c76", "ny", "la", "pult", "dens", "vt", "bus", "vm", "air", "reso" };
+    static const juce::StringArray unused { "busHf", "busHfF", "busHmf", "busHmfF", "busHmfQ", "busLmf", "busLmfF", "busLmfQ", "busLf", "busLfF", "busRatio", "busRel", "busFast" };
+    if (unused.contains(id)) return false;
+    for (auto* p : pre)
+    {
+        const int n = (int) std::strlen(p);
+        if (id.startsWith(p) && id.length() > n && (juce::CharacterFunctions::isUpperCase(id[n]) || juce::CharacterFunctions::isDigit(id[n]))) return true;
+    }
+    return false;
+}
+
+void OhRightVoxAudioProcessor::syncCopiesFromHostParams()
+{
+    for (auto& l : links) if (std::abs(l->up.src->getValue() - l->up.dst->getValue()) > 1.0e-7f) l->up.src->setValueNotifyingHost(l->up.dst->getValue());
 }
 
 void OhRightVoxAudioProcessor::processChainOnly(juce::AudioBuffer<float>& stage, int numCh, int numSamples, const int* chain, int len)
@@ -37,29 +69,24 @@ void OhRightVoxAudioProcessor::processChainOnly(juce::AudioBuffer<float>& stage,
 // estado completo: el del motor principal + el de cada copia (va adentro, como COPY1 / COPY2)
 juce::ValueTree OhRightVoxAudioProcessor::fullState()
 {
-    auto state = parameters.copyState();
-    for (int k = 0; k < numCopies; ++k)
-        if (copies[(size_t) k])
-        {
-            juce::ValueTree t("COPY" + juce::String(k + 1));
-            t.appendChild(copies[(size_t) k]->parameters.copyState(), nullptr);
-            state.appendChild(t, nullptr);
-        }
-    return state;
+    return parameters.copyState();   // las copias ya están adentro (parámetros c2_ / c3_)
 }
 
 void OhRightVoxAudioProcessor::applyFullState(juce::ValueTree vt)
 {
-    for (int k = 0; k < numCopies; ++k)
+    juce::ValueTree old[numCopies];
+    for (int k = 0; k < numCopies; ++k)   // sesiones guardadas con la 0.3.8: las copias venían aparte
     {
-        auto t = vt.getChildWithName("COPY" + juce::String(k + 1));
-        if (t.isValid())
-        {
-            if (copies[(size_t) k] && t.getNumChildren() > 0) copies[(size_t) k]->parameters.replaceState(t.getChild(0).createCopy());
-            vt.removeChild(t, nullptr);
-        }
+        old[k] = vt.getChildWithName("COPY" + juce::String(k + 1));
+        if (old[k].isValid()) vt.removeChild(old[k], nullptr);
     }
     parameters.replaceState(vt);
+    for (int k = 0; k < numCopies; ++k)
+        if (old[k].isValid() && old[k].getNumChildren() > 0)
+            for (auto pt : old[k].getChild(0))
+                if (auto* rp = parameters.getParameter("c" + juce::String(k + 2) + "_" + pt.getProperty("id").toString()))
+                    rp->setValueNotifyingHost(rp->convertTo0to1((float) pt.getProperty("value")));
+    syncCopiesFromHostParams();
     syncChainFromState();
 }
 
@@ -109,12 +136,12 @@ void OhRightVoxAudioProcessor::syncChainFromState()
     if (getChain().isEmpty()) setChain({});
 }
 
-juce::AudioProcessorValueTreeState::ParameterLayout OhRightVoxAudioProcessor::createParameterLayout()
+juce::AudioProcessorValueTreeState::ParameterLayout OhRightVoxAudioProcessor::createParameterLayout(bool withCopyParams)
 {
     using APF = juce::AudioParameterFloat;
     using APB = juce::AudioParameterBool;
     using APC = juce::AudioParameterChoice;
-    juce::AudioProcessorValueTreeState::ParameterLayout layout;
+    struct Collector { std::vector<std::unique_ptr<juce::RangedAudioParameter>> v; void add(std::unique_ptr<juce::RangedAudioParameter> p) { v.push_back(std::move(p)); } } layout;
 
     // entrada y noise gate
     layout.add(std::make_unique<APF>("inGain", "Input Gain", juce::NormalisableRange<float>(-24.0f, 24.0f, 0.1f), 0.0f));
@@ -339,7 +366,28 @@ juce::AudioProcessorValueTreeState::ParameterLayout OhRightVoxAudioProcessor::cr
     layout.add(std::make_unique<APF>("resoSharp", "RESO Sharpness", juce::NormalisableRange<float>(0.0f, 10.0f, 0.01f), 4.5f));
     layout.add(std::make_unique<APF>("resoSel", "RESO Selectivity", juce::NormalisableRange<float>(0.0f, 10.0f, 0.01f), 3.5f));
     layout.add(std::make_unique<APF>("resoMix", "RESO Mix", juce::NormalisableRange<float>(0.0f, 100.0f, 0.1f), 100.0f));
-    return layout;
+
+    // parámetros de las copias de módulos (c2_ = segunda vez en la cadena, c3_ = tercera): automatizables desde el DAW
+    std::vector<std::unique_ptr<juce::RangedAudioParameter>> extra;
+    if (withCopyParams)
+        for (int k = 2; k <= numCopies + 1; ++k)
+            for (auto& p : layout.v)
+            {
+                if (! isCopyableParam(p->paramID)) continue;
+                const juce::String id = "c" + juce::String(k) + "_" + p->paramID, nm = "#" + juce::String(k) + " " + p->getName(60);
+                if (auto* f = dynamic_cast<juce::AudioParameterFloat*>(p.get()))
+                    extra.push_back(std::make_unique<APF>(id, nm, f->range, f->range.convertFrom0to1(p->getDefaultValue())));
+                else if (auto* c = dynamic_cast<juce::AudioParameterChoice*>(p.get()))
+                    extra.push_back(std::make_unique<APC>(id, nm, c->choices, juce::roundToInt(p->getDefaultValue() * (float) juce::jmax(1, c->choices.size() - 1))));
+                else if (auto* b = dynamic_cast<juce::AudioParameterBool*>(p.get()))
+                    extra.push_back(std::make_unique<APB>(id, nm, p->getDefaultValue() > 0.5f));
+                else if (auto* i = dynamic_cast<juce::AudioParameterInt*>(p.get()))
+                    extra.push_back(std::make_unique<juce::AudioParameterInt>(id, nm, i->getRange().getStart(), i->getRange().getEnd(), (int) p->convertFrom0to1(p->getDefaultValue())));
+            }
+    juce::AudioProcessorValueTreeState::ParameterLayout out;
+    for (auto& p : layout.v) out.add(std::move(p));
+    for (auto& p : extra) out.add(std::move(p));
+    return out;
 }
 
 void OhRightVoxAudioProcessor::prepareToPlay(double sampleRate, int samplesPerBlock)
@@ -549,7 +597,12 @@ void OhRightVoxAudioProcessor::processBlock(juce::AudioBuffer<float>& buffer, ju
     const int numCh = juce::jmin(inputChannels, 2);
     if (numCh == 0) return;
 
-    auto P = [this](const char* id) { return parameters.getRawParameterValue(id)->load(); };
+    auto P = [this](const char* id)
+    {
+        if (paramParent != nullptr)
+            if (auto* v = paramParent->getRawParameterValue(copyPrefix + id)) return v->load();
+        return parameters.getRawParameterValue(id)->load();
+    };
     const float sr = (float) currentSampleRate;
     const float twoPi = juce::MathConstants<float>::twoPi;
 
@@ -914,6 +967,7 @@ void OhRightVoxAudioProcessor::processBlock(juce::AudioBuffer<float>& buffer, ju
         for (int c = 0; c < numCh; ++c) stageBuf.getWritePointer(c)[n] = s[c];
     }
 
+    for (auto& cpy : copies) if (cpy) { cpy->copySoloActive = false; cpy->copyListenActive = false; }
     // ===== etapa 2: la cadena. Los módulos repetidos (copias) los procesa otra instancia del motor =====
     {
         int ci0 = 0;
@@ -1533,6 +1587,9 @@ void OhRightVoxAudioProcessor::processBlock(juce::AudioBuffer<float>& buffer, ju
         grLA2A.store(juce::jmax(grLA2A.load(), maxGrLA));
         grBus.store(juce::jmax(grBus.load(), maxGrBus)); grVm.store(juce::jmax(grVm.load(), maxGrVm)); grReso.store(juce::jmax(grReso.load(), maxGrReso)); grNy.store(juce::jmax(grNy.load(), maxGrNy));
         grDeess.store(juce::jmax(grDeess.load(), maxGrDeess));
+        spectrumWrite.store(specW, std::memory_order_release);   // analizador del EQ de la copia
+        copySoloActive = soloIdx >= 0;
+        copyListenActive = listening;
         chainOnly = false;
         return;
     }
@@ -1667,6 +1724,16 @@ void OhRightVoxAudioProcessor::processBlock(juce::AudioBuffer<float>& buffer, ju
             auto* d = buffer.getWritePointer(c);
             for (int n = 0; n < numSamples; ++n) d[n] = listenBuf[c][(size_t) n] * 2.0f;
         }
+
+    // SOLO / escuchar eses de las copias (EQ 2, DE-ESSER 2...)
+    for (auto& cpy : copies)
+        if (cpy && (cpy->copySoloActive || cpy->copyListenActive))
+            for (int c = 0; c < numCh; ++c)
+            {
+                auto* d = buffer.getWritePointer(c);
+                for (int n = 0; n < numSamples; ++n)
+                    d[n] = cpy->copySoloActive ? cpy->eqSoloBuf[c][(size_t) n] : cpy->listenBuf[c][(size_t) n] * 2.0f;
+            }
 
     // modo DEMO (sin licencia): cada 15 segundos el audio se corta durante 1 segundo
     if (! licensing.isUnlocked())
