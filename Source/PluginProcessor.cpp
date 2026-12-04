@@ -39,7 +39,7 @@ OhRightVoxAudioProcessor::OhRightVoxAudioProcessor(bool isCopyEngine)
 
 bool OhRightVoxAudioProcessor::isCopyableParam(const juce::String& id)
 {
-    static const char* pre[] = { "hpf", "lpf", "eq", "deess", "c76", "ny", "la", "pult", "dens", "vt", "bus", "vm", "air", "reso" };
+    static const char* pre[] = { "hpf", "lpf", "eq", "deess", "c76", "la", "pult", "dens", "vt", "bus", "air" };
     static const juce::StringArray unused { "busHf", "busHfF", "busHmf", "busHmfF", "busHmfQ", "busLmf", "busLmfF", "busLmfQ", "busLf", "busLfF", "busRatio", "busRel", "busFast" };
     if (unused.contains(id)) return false;
     for (auto* p : pre)
@@ -115,7 +115,7 @@ void OhRightVoxAudioProcessor::setChain(const juce::Array<int>& order)
     juce::Array<int> o;
     for (int v : order) if (isModuleAvailable(v) && ! o.contains(v)) o.add(v);
     if (order.isEmpty())
-        o = { M_EQ, M_BUS, M_DEESS, M_FET, M_NY, M_PULT, M_DENS, M_VT, M_LA, M_VM, M_AIR, M_RESO };
+        o = { M_EQ, M_BUS, M_DEESS, M_FET, M_PULT, M_DENS, M_VT, M_LA, M_AIR };
     juce::StringArray sa;
     for (int i = 0; i < o.size() && i < 16; ++i) { chainAtom[(size_t) i].store(o[i]); sa.add(juce::String(o[i])); }
     chainLen.store(juce::jmin(16, o.size()));

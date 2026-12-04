@@ -37,15 +37,12 @@ namespace
         static const M ms[] = { { "eq", OhRightVoxAudioProcessor::M_EQ }, { "ecualizador", OhRightVoxAudioProcessor::M_EQ },
             { "bus", OhRightVoxAudioProcessor::M_BUS }, { "ssl", OhRightVoxAudioProcessor::M_BUS },
             { "de esser", OhRightVoxAudioProcessor::M_DEESS }, { "deesser", OhRightVoxAudioProcessor::M_DEESS }, { "eses", OhRightVoxAudioProcessor::M_DEESS },
-            { "new york", OhRightVoxAudioProcessor::M_NY }, { "paralela", OhRightVoxAudioProcessor::M_NY }, { "ny", OhRightVoxAudioProcessor::M_NY },
             { "fet", OhRightVoxAudioProcessor::M_FET }, { "1176", OhRightVoxAudioProcessor::M_FET },
             { "tube 1a", OhRightVoxAudioProcessor::M_PULT }, { "pultec", OhRightVoxAudioProcessor::M_PULT },
             { "multi", OhRightVoxAudioProcessor::M_DENS }, { "ott", OhRightVoxAudioProcessor::M_DENS },
             { "tube 5", OhRightVoxAudioProcessor::M_VT }, { "vt 5", OhRightVoxAudioProcessor::M_VT },
             { "opto", OhRightVoxAudioProcessor::M_LA }, { "la 2a", OhRightVoxAudioProcessor::M_LA },
-            { "vari mu", OhRightVoxAudioProcessor::M_VM }, { "fairchild", OhRightVoxAudioProcessor::M_VM },
             { "air", OhRightVoxAudioProcessor::M_AIR }, { "aire", OhRightVoxAudioProcessor::M_AIR },
-            { "reso", OhRightVoxAudioProcessor::M_RESO }, { "soothe", OhRightVoxAudioProcessor::M_RESO },
             { "ruby", OhRightVoxAudioProcessor::M_VT },
             { "reverb", 20 }, { "delay", 21 }, { "doubler", 22 }, { "sfx", 22 } };
         for (auto& m : ms) if (t.contains (" " + juce::String (m.k) + " ")) return m.id;

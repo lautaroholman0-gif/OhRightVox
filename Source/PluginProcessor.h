@@ -373,7 +373,7 @@ public:
     // ---- cadena modular (v33) ----
     enum ModuleId { M_PRE = 0, M_EQ, M_BUS, M_DEESS, M_FET, M_PULT, M_DENS, M_VT, M_LA, M_VM, M_AIR, M_RESO, M_NY, M_COUNT };
     // módulos que se usan (los demás quedan solo por compatibilidad con proyectos viejos y no suenan)
-    static bool isModuleAvailable (int id) { const int b = id % 100, k = id / 100; return id >= 0 && b > M_PRE && b < M_COUNT && k <= numCopies; }   // todos menos el PRE-73 (y sus copias)
+    static bool isModuleAvailable (int id) { const int b = id % 100, k = id / 100; return id >= 0 && b > M_PRE && b < M_COUNT && b != M_NY && b != M_VM && b != M_RESO && k <= numCopies; }   // sin PRE-73, NY-76, VARI-MU ni RESO
     static const char* moduleName (int id);
     static const char* moduleOnParam (int id);
     juce::Array<int> getChain() const;
