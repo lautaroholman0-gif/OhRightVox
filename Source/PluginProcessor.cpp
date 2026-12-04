@@ -11,13 +11,56 @@ namespace
     }
 }
 
-OhRightVoxAudioProcessor::OhRightVoxAudioProcessor()
+OhRightVoxAudioProcessor::OhRightVoxAudioProcessor(bool isCopyEngine)
     : AudioProcessor(BusesProperties()
         .withInput("Input", juce::AudioChannelSet::stereo(), true)
         .withOutput("Output", juce::AudioChannelSet::stereo(), true)),
-      parameters(*this, nullptr, "PARAMETERS", createParameterLayout())
+      parameters(*this, nullptr, "PARAMETERS", createParameterLayout()),
+      isCopy(isCopyEngine)
 {
     setChain({});   // orden por defecto
+    if (! isCopy)
+        for (auto& c : copies) c = std::make_unique<OhRightVoxAudioProcessor>(true);
+}
+
+void OhRightVoxAudioProcessor::processChainOnly(juce::AudioBuffer<float>& stage, int numCh, int numSamples, const int* chain, int len)
+{
+    chainOnly = true;
+    coLen = juce::jlimit(0, 16, len);
+    for (int i = 0; i < coLen; ++i) coChain[i] = chain[i];
+    float* ptrs[2] = { stage.getWritePointer(0), stage.getWritePointer(numCh > 1 ? 1 : 0) };
+    juce::AudioBuffer<float> b(ptrs, numCh, numSamples);
+    juce::MidiBuffer m;
+    processBlock(b, m);
+}
+
+// estado completo: el del motor principal + el de cada copia (va adentro, como COPY1 / COPY2)
+juce::ValueTree OhRightVoxAudioProcessor::fullState()
+{
+    auto state = parameters.copyState();
+    for (int k = 0; k < numCopies; ++k)
+        if (copies[(size_t) k])
+        {
+            juce::ValueTree t("COPY" + juce::String(k + 1));
+            t.appendChild(copies[(size_t) k]->parameters.copyState(), nullptr);
+            state.appendChild(t, nullptr);
+        }
+    return state;
+}
+
+void OhRightVoxAudioProcessor::applyFullState(juce::ValueTree vt)
+{
+    for (int k = 0; k < numCopies; ++k)
+    {
+        auto t = vt.getChildWithName("COPY" + juce::String(k + 1));
+        if (t.isValid())
+        {
+            if (copies[(size_t) k] && t.getNumChildren() > 0) copies[(size_t) k]->parameters.replaceState(t.getChild(0).createCopy());
+            vt.removeChild(t, nullptr);
+        }
+    }
+    parameters.replaceState(vt);
+    syncChainFromState();
 }
 
 const char* OhRightVoxAudioProcessor::moduleName(int id)
@@ -301,6 +344,8 @@ juce::AudioProcessorValueTreeState::ParameterLayout OhRightVoxAudioProcessor::cr
 
 void OhRightVoxAudioProcessor::prepareToPlay(double sampleRate, int samplesPerBlock)
 {
+    for (auto& c : copies) if (c) { c->setPlayConfigDetails(2, 2, sampleRate, samplesPerBlock); c->prepareToPlay(sampleRate, samplesPerBlock); }
+    stageBuf.setSize(2, juce::jmax(samplesPerBlock, 2048), false, true, false);
     currentSampleRate = sampleRate;
     juce::dsp::ProcessSpec spec { sampleRate, (juce::uint32) samplesPerBlock,
                                   (juce::uint32) getTotalNumOutputChannels() };
@@ -719,7 +764,7 @@ void OhRightVoxAudioProcessor::processBlock(juce::AudioBuffer<float>& buffer, ju
     const float kTime = 1.0f - std::exp(-1.0f / (0.08f * sr));   // suavizado del tiempo (80 ms)
 
     // ===== v33: cadena modular y módulos nuevos =====
-    int chainLocal[16]; const int chN = juce::jmin(16, chainLen.load());
+    int chainLocal[16]; const int chN = chainOnly ? coLen : juce::jmin(16, chainLen.load());
     for (int i = 0; i < chN; ++i) chainLocal[i] = chainAtom[(size_t) i].load();
     float maxGrBus = 0.0f, maxGrVm = 0.0f, maxGrReso = 0.0f;
     using CC = juce::dsp::IIR::Coefficients<float>;
@@ -826,10 +871,15 @@ void OhRightVoxAudioProcessor::processBlock(juce::AudioBuffer<float>& buffer, ju
     const bool capOn = capState.load(std::memory_order_acquire) == 1;
     int capW = capPos.load();
     int liveW = livePos.load(std::memory_order_relaxed);
+    if (stageBuf.getNumChannels() < 2 || stageBuf.getNumSamples() < numSamples)
+        stageBuf.setSize(2, juce::jmax(numSamples, 2048), false, false, true);
+    if (chainOnly) { for (int i = 0; i < chN; ++i) chainLocal[i] = coChain[i]; }
     for (int n = 0; n < numSamples; ++n)
     {
         float s[2] = { 0.0f, 0.0f };
+        if (chainOnly) { for (int c = 0; c < numCh; ++c) stageBuf.getWritePointer(c)[n] = data[c][n]; continue; }
         float rawNow[2] = { 0.0f, 0.0f };
+        {
         for (int c = 0; c < numCh; ++c)
         {
             rawNow[c] = data[c][n] * inGainLin;                       // señal "de ahora" (la ve el detector del gate)
@@ -860,8 +910,30 @@ void OhRightVoxAudioProcessor::processBlock(juce::AudioBuffer<float>& buffer, ju
             for (int c = 0; c < numCh; ++c) s[c] *= gateGain;
         }
         else gateGain = 1.0f;
+        }   // fin etapa 1 (no se usa en modo copia)
+        for (int c = 0; c < numCh; ++c) stageBuf.getWritePointer(c)[n] = s[c];
+    }
 
-        for (int ci = 0; ci < chN; ++ci)
+    // ===== etapa 2: la cadena. Los módulos repetidos (copias) los procesa otra instancia del motor =====
+    {
+        int ci0 = 0;
+        while (ci0 < chN)
+        {
+            const int cp = chainLocal[ci0] / 100;
+            int ci1 = ci0; while (ci1 < chN && chainLocal[ci1] / 100 == cp) ++ci1;
+            if (cp > 0)
+            {
+                if (cp - 1 < numCopies && copies[(size_t) (cp - 1)] != nullptr)
+                {
+                    int sub[16]; for (int i = ci0; i < ci1; ++i) sub[i - ci0] = chainLocal[i] % 100;
+                    copies[(size_t) (cp - 1)]->processChainOnly(stageBuf, numCh, numSamples, sub, ci1 - ci0);
+                }
+                ci0 = ci1; continue;
+            }
+    for (int n = 0; n < numSamples; ++n)
+    {
+        float s[2] = { stageBuf.getReadPointer(0)[n], numCh > 1 ? stageBuf.getReadPointer(1)[n] : 0.0f };
+        for (int ci = ci0; ci < ci1; ++ci)
         {
             switch (chainLocal[ci])
             {
@@ -1192,6 +1264,17 @@ void OhRightVoxAudioProcessor::processBlock(juce::AudioBuffer<float>& buffer, ju
             default: break;
             }
         }
+        for (int c = 0; c < numCh; ++c) stageBuf.getWritePointer(c)[n] = s[c];
+    }
+            ci0 = ci1;
+        }
+    }
+
+    // ===== etapa 3: efectos, reverb, delay y salida =====
+    for (int n = 0; n < numSamples; ++n)
+    {
+        float s[2] = { stageBuf.getReadPointer(0)[n], numCh > 1 ? stageBuf.getReadPointer(1)[n] : 0.0f };
+        if (chainOnly) { for (int c = 0; c < numCh; ++c) data[c][n] = s[c]; continue; }
 
         // SFX: efectos EN CADENA, en el orden del panel: DOUBLE > CHORUS > WIDE > SLAP > LO-FI > RADIO > TAPE
         // (lo que sale de un efecto entra al siguiente: si prendés DOUBLE y RADIO, el doble suena a radio)
@@ -1443,6 +1526,17 @@ void OhRightVoxAudioProcessor::processBlock(juce::AudioBuffer<float>& buffer, ju
         for (int c = 0; c < numCh; ++c) data[c][n] = s[c];
     }
 
+    if (chainOnly)   // copia: solo la cadena; medidores propios para su página
+    {
+        gr1176.store(juce::jmax(gr1176.load(), maxGr1176));
+        for (int k = 0; k < 3; ++k) densAct[k].store(densOn ? dGainDb[k] : 0.0f);
+        grLA2A.store(juce::jmax(grLA2A.load(), maxGrLA));
+        grBus.store(juce::jmax(grBus.load(), maxGrBus)); grVm.store(juce::jmax(grVm.load(), maxGrVm)); grReso.store(juce::jmax(grReso.load(), maxGrReso)); grNy.store(juce::jmax(grNy.load(), maxGrNy));
+        grDeess.store(juce::jmax(grDeess.load(), maxGrDeess));
+        chainOnly = false;
+        return;
+    }
+
     // reverb: cada tipo tiene su propio carácter (tamaño de cola, pre-delay, brillo y filtros).
     // Se procesa una copia 100 % húmeda y se mezcla a potencia constante: el volumen no sube con el MIX.
     const bool reverbActive = P("reverbOn") > 0.5f;
@@ -1651,7 +1745,7 @@ bool OhRightVoxAudioProcessor::saveUserPreset(const juce::String& name)
     auto dir = presetFolder();
     if (! dir.createDirectory().wasOk()) return false;
     setPresetName(clean);
-    auto state = parameters.copyState();
+    auto state = fullState();
     std::unique_ptr<juce::XmlElement> xml(state.createXml());
     return xml != nullptr && xml->writeTo(dir.getChildFile(clean + ".orvpreset"));
 }
@@ -1661,8 +1755,7 @@ bool OhRightVoxAudioProcessor::loadUserPreset(const juce::String& name)
     auto file = presetFolder().getChildFile(name + ".orvpreset");
     std::unique_ptr<juce::XmlElement> xml(juce::XmlDocument::parse(file));
     if (xml == nullptr || ! xml->hasTagName(parameters.state.getType())) return false;
-    parameters.replaceState(juce::ValueTree::fromXml(*xml));
-    syncChainFromState();
+    applyFullState(juce::ValueTree::fromXml(*xml));
     setPresetName(name);
     return true;
 }
@@ -1692,7 +1785,7 @@ juce::AudioProcessorEditor* OhRightVoxAudioProcessor::createEditor()
 
 void OhRightVoxAudioProcessor::getStateInformation(juce::MemoryBlock& destData)
 {
-    auto state = parameters.copyState();
+    auto state = fullState();
     std::unique_ptr<juce::XmlElement> xml(state.createXml());
     copyXmlToBinary(*xml, destData);
 }
@@ -1702,8 +1795,7 @@ void OhRightVoxAudioProcessor::setStateInformation(const void* data, int sizeInB
     std::unique_ptr<juce::XmlElement> xml(getXmlFromBinary(data, sizeInBytes));
     if (xml && xml->hasTagName(parameters.state.getType()))
     {
-        parameters.replaceState(juce::ValueTree::fromXml(*xml));
-        syncChainFromState();
+        applyFullState(juce::ValueTree::fromXml(*xml));
     }
 }
 

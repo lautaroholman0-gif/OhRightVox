@@ -507,16 +507,16 @@ void ModuleList::paint (juce::Graphics& g)
         const float y = 24.0f + i * rowH + 16.0f;
         const bool sel = id == selected;
         bool on = true;
-        if (const char* op = OhRightVoxAudioProcessor::moduleOnParam (id)) on = proc.parameters.getRawParameterValue (op)->load() > 0.5f;
+        if (auto* op = proc.chainOnParam (id)) on = op->getValue() > 0.5f;
         if (sel) pui::text (g, juce::String (juce::CharPointer_UTF8 ("▸")), -12, y, 11.0f, 1.0f, juce::Justification::centredLeft, true, 20);
         pui::text (g, juce::String (i + 1).paddedLeft ('0', 2), 0, y, 11.0f, sel ? 1.0f : 0.4f, juce::Justification::centredLeft, sel, 30);
-        pui::text (g, OhRightVoxAudioProcessor::moduleName (id), 28, y, 12.0f, sel ? 1.0f : (on ? 0.75f : 0.3f), juce::Justification::centredLeft, sel, 120);
+        pui::text (g, OhRightVoxAudioProcessor::chainName (id), 28, y, 12.0f, sel ? 1.0f : (on ? 0.75f : 0.3f), juce::Justification::centredLeft, sel, 120);
         // punto de encendido
         g.setColour (pui::white (on ? 0.95f : 0.3f));
         if (on) g.fillEllipse (138.0f, y - 8.0f, 6.0f, 6.0f); else g.drawEllipse (138.0f, y - 8.0f, 6.0f, 6.0f, 1.0f);
         if (dragFrom >= 0 && i == dragTo) { g.setColour (pui::white (0.5f)); g.drawLine (0, y - 15.0f, 150, y - 15.0f, 1.0f); }
     }
-    if (chain.size() < OhRightVoxAudioProcessor::M_COUNT - 1)
+    if (chain.size() < 16)
         pui::text (g, "+ AGREGAR", 28, 24.0f + chain.size() * rowH + 16.0f, 10.0f, 0.45f, juce::Justification::centredLeft, false, 120);
     const int fy = 24 + (chain.size() + 1) * rowH + 22;
     pui::text (g, "FX", 0, (float) fy, 9.0f, 0.4f, juce::Justification::centredLeft, false, 100);
@@ -556,26 +556,39 @@ void ModuleList::mouseDown (const juce::MouseEvent& e)
         }
         if (e.position.x > 130.0f)
         {
-            if (const char* op = OhRightVoxAudioProcessor::moduleOnParam (id))
-                if (auto* prm = proc.parameters.getParameter (op))
-                    prm->setValueNotifyingHost (prm->getValue() > 0.5f ? 0.0f : 1.0f);
+            if (auto* prm = proc.chainOnParam (id))
+                prm->setValueNotifyingHost (prm->getValue() > 0.5f ? 0.0f : 1.0f);
             repaint();
             return;
         }
         dragFrom = dragTo = r; dragChain = chain;
         return;
     }
-    if (r == chain.size() && chain.size() < OhRightVoxAudioProcessor::M_COUNT - 1)
+    if (r == chain.size() && chain.size() < 16)
     {
+        // cada módulo se puede sumar hasta 3 veces (el original + 2 copias); la copia nueva va al final
         juce::PopupMenu m;
         for (int id = 0; id < OhRightVoxAudioProcessor::M_COUNT; ++id)
-            if (OhRightVoxAudioProcessor::isModuleAvailable (id) && ! chain.contains (id)) m.addItem (id + 1, OhRightVoxAudioProcessor::moduleName (id));
+            for (int k = 0; k <= OhRightVoxAudioProcessor::numCopies; ++k)
+                if (OhRightVoxAudioProcessor::isModuleAvailable (id + 100 * k) && ! chain.contains (id + 100 * k))
+                {
+                    m.addItem (id + 100 * k + 1, OhRightVoxAudioProcessor::chainName (id + 100 * k));
+                    break;
+                }
         orvShowMenu (m, juce::PopupMenu::Options().withTargetComponent (this), [safe = juce::Component::SafePointer<ModuleList> (this)] (int res)
         {
             if (res <= 0 || safe == nullptr) return;
             auto& proc = safe->proc;
-            auto c = proc.getChain(); c.add (res - 1); proc.setChain (c); safe->repaint();
-            if (safe->onSelect) safe->onSelect (res - 1);
+            const int nid = res - 1;
+            if (nid >= 100)   // copia nueva: arranca encendida y, si es un EQ, sin cortes (para no duplicar el HPF del primero)
+            {
+                if (auto* on = proc.chainOnParam (nid)) on->setValueNotifyingHost (1.0f);
+                if (nid % 100 == OhRightVoxAudioProcessor::M_EQ)
+                    if (auto* e = proc.copyEngine (nid / 100))
+                        for (auto* pid : { "hpfOn", "lpfOn" }) if (auto* prm = e->parameters.getParameter (pid)) prm->setValueNotifyingHost (0.0f);
+            }
+            auto c = proc.getChain(); c.add (nid); proc.setChain (c); safe->repaint();
+            if (safe->onSelect) safe->onSelect (nid);
         });
         return;
     }
@@ -676,7 +689,12 @@ void OhRightVoxAudioProcessorEditor::openPage (int id)
     if (id >= 0 && id < OhRightVoxAudioProcessor::M_COUNT && ! OhRightVoxAudioProcessor::isModuleAvailable (id)) id = -1;
     currentPage = id;
     list.selected = id;
-    page = std::make_unique<ModulePage> (proc, id);
+    if (id >= 100 && proc.copyEngine (id / 100) != nullptr)   // copia de un módulo: la página es la misma, con los controles de esa copia
+    {
+        page = std::make_unique<ModulePage> (*proc.copyEngine (id / 100), id % 100);
+        page->title << " " << juce::String (id / 100 + 1);
+    }
+    else page = std::make_unique<ModulePage> (proc, id);
     page->setBounds (pageArea);
     addAndMakeVisible (*page);
     page->toBack();
@@ -688,7 +706,7 @@ void OhRightVoxAudioProcessorEditor::openPage (int id)
 
 void OhRightVoxAudioProcessorEditor::resized()
 {
-    list.setBounds (44, 112, 170, 520);
+    list.setBounds (44, 112, 170, 600);
     if (currentPage == -1) { ring.setBounds (240, 100, 680, 560); ring.small = false; ring.centreText = "VOZ"; }
     else { ring.setBounds (1078, 18, 84, 84); ring.small = true; ring.centreText = "VOZ"; }
     ring.toFront (false);

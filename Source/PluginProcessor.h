@@ -308,8 +308,21 @@ namespace orvdsp
 class OhRightVoxAudioProcessor : public juce::AudioProcessor
 {
 public:
-    OhRightVoxAudioProcessor();
+    explicit OhRightVoxAudioProcessor(bool isCopyEngine = false);
     ~OhRightVoxAudioProcessor() override = default;
+
+    // ===== módulos repetidos: cada copia es otro motor igual que corre solo su parte de la cadena =====
+    // en la cadena, una copia se guarda como id + 100 * número de copia (101 = EQ #2, 201 = EQ #3)
+    static constexpr int numCopies = 2;
+    std::array<std::unique_ptr<OhRightVoxAudioProcessor>, numCopies> copies;
+    OhRightVoxAudioProcessor* copyEngine(int copyIdx) { return copyIdx >= 1 && copyIdx <= numCopies ? copies[(size_t) (copyIdx - 1)].get() : this; }
+    void processChainOnly(juce::AudioBuffer<float>& stage, int numCh, int numSamples, const int* chain, int len);
+    const bool isCopy;
+    static juce::String chainName (int id) { return juce::String (moduleName (id % 100)) + (id >= 100 ? " " + juce::String (id / 100 + 1) : juce::String()); }
+    // el parámetro de encendido de un elemento de la cadena (sea del motor principal o de una copia)
+    juce::RangedAudioParameter* chainOnParam (int id) { const char* op = moduleOnParam (id % 100); auto* e = copyEngine (id / 100); return (op != nullptr && e != nullptr) ? e->parameters.getParameter (op) : nullptr; }
+    juce::ValueTree fullState();
+    void applyFullState(juce::ValueTree vt);
 
     void prepareToPlay(double sampleRate, int samplesPerBlock) override;
     void releaseResources() override;
@@ -359,7 +372,7 @@ public:
     // ---- cadena modular (v33) ----
     enum ModuleId { M_PRE = 0, M_EQ, M_BUS, M_DEESS, M_FET, M_PULT, M_DENS, M_VT, M_LA, M_VM, M_AIR, M_RESO, M_NY, M_COUNT };
     // módulos que se usan (los demás quedan solo por compatibilidad con proyectos viejos y no suenan)
-    static bool isModuleAvailable (int id) { return id > M_PRE && id < M_COUNT; }   // todos menos el PRE-73
+    static bool isModuleAvailable (int id) { const int b = id % 100, k = id / 100; return id >= 0 && b > M_PRE && b < M_COUNT && k <= numCopies; }   // todos menos el PRE-73 (y sus copias)
     static const char* moduleName (int id);
     static const char* moduleOnParam (int id);
     juce::Array<int> getChain() const;
@@ -391,6 +404,8 @@ public:
 
 private:
     std::array<std::atomic<int>, 16> chainAtom;
+    bool chainOnly = false; int coChain[16] = {}; int coLen = 0;
+    juce::AudioBuffer<float> stageBuf;
     std::atomic<int> chainLen { 0 };
     void syncChainFromState();
 
