@@ -36,6 +36,7 @@ private:
     std::vector<std::unique_ptr<BA>> bas;
     std::vector<std::pair<pui::PVu*, std::function<float()>>> vus;
     std::unique_ptr<orv::EqGraph> eq;
+    std::unique_ptr<juce::Component> curveGraph;   // Pultec / TUBE-5
     std::vector<std::unique_ptr<juce::Component>> eqComps;
     std::vector<std::unique_ptr<SA>> eqSas;
     std::vector<std::unique_ptr<BA>> eqBas;

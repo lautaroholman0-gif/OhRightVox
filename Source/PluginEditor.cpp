@@ -154,7 +154,7 @@ void ModulePage::build (int id)
 
         case P::M_PRE:
         {
-            title = "PRE-73"; sub = juce::String (juce::CharPointer_UTF8 ("MIC/LINE AMP + EQ · CLASE A")); origin = "ESTILO NEVE 1073";
+            title = "PRE-73"; sub = juce::String (juce::CharPointer_UTF8 ("MIC/LINE AMP + EQ · CLASE A"));
             auto& mic = knob ("preMic", juce::String (juce::CharPointer_UTF8 ("INPUT · MIC")), { "-80", "-75", "-70", "-65", "-60", "-55", "-50", "-45", "-40", "-35", "-30", "-25", "-20" }, 30, 80, 280, 320, true, -240.0f, 300.0f);
             auto& line = knob ("preLine", juce::String (juce::CharPointer_UTF8 ("INPUT · LINE")), { "-20", "-15", "-10", "-5", "0", "+5", "+10" }, 30, 80, 280, 320, true, -210.0f, 240.0f);
             mic.radiusScale = line.radiusScale = 0.92f;
@@ -180,7 +180,7 @@ void ModulePage::build (int id)
 
         case P::M_EQ:
         {
-            title = "EQ"; sub = juce::String (juce::CharPointer_UTF8 ("PARAMÉTRICO · 8 PUNTOS + CORTES")); origin = "ESTILO PRO-Q";
+            title = "EQ"; sub = juce::String (juce::CharPointer_UTF8 ("PARAMÉTRICO · 8 PUNTOS + CORTES"));
             eq = std::make_unique<orv::EqGraph> (proc);
             eq->setBounds (20, 70, 860, 290);
             eq->onSelect = [this] (int i) { selectEqNode (i); };
@@ -193,29 +193,31 @@ void ModulePage::build (int id)
 
         case P::M_BUS:
         {
-            title = "BUS-4K"; sub = juce::String (juce::CharPointer_UTF8 ("CHANNEL STRIP · EQ + DYNAMICS")); origin = "ESTILO SSL 4000";
-            const juce::StringArray g15 { "-15", "", "", "", "0", "", "", "", "+15" };
-            knob ("busHf", "HF", g15, 10, 70, 120, 140);   knob ("busHfF", "HF FREQ", { "1.5k", "", "", "", "16k" }, 10, 225, 120, 130);
-            knob ("busHmf", "HMF", g15, 140, 70, 120, 140); knob ("busHmfF", "HMF FREQ", { ".6k", "", "", "", "7k" }, 140, 225, 120, 130);
-            knob ("busHmfQ", "HMF Q", { ".4", "", "", "", "4" }, 145, 370, 110, 120);
-            knob ("busLmf", "LMF", g15, 270, 70, 120, 140); knob ("busLmfF", "LMF FREQ", { ".2k", "", "", "", "2.5k" }, 270, 225, 120, 130);
-            knob ("busLmfQ", "LMF Q", { ".4", "", "", "", "4" }, 275, 370, 110, 120);
-            knob ("busLf", "LF", g15, 400, 70, 120, 140);   knob ("busLfF", "LF FREQ", { "30", "", "", "", "450" }, 400, 225, 120, 130);
-            knob ("busRatio", "RATIO", { "1", "", "", "", juce::String (juce::CharPointer_UTF8 ("∞")) }, 560, 70, 150, 160);
-            knob ("busThr", "THRESHOLD", { "-20", "", "", "", "+10" }, 730, 70, 150, 160);
-            knob ("busRel", "RELEASE", { ".1", "", "", "", "4" }, 560, 260, 140, 150);
-            vu ("GAIN REDUCTION", { "20", "10", "6", "3", "0" }, 20.0f, takeGr (proc.grBus), 720, 260, 170, 110);
-            toggle ("busFast", "FAST ATK", 735, 385, 140, 24);
-            knob ("busOut", "OUTPUT", pm12, 565, 420, 130, 115);
+            title = "BUS-4K"; sub = juce::String (juce::CharPointer_UTF8 ("COMPRESOR DE BUS"));
+            {
+                auto led = std::make_unique<pui::LedGr>();
+                led->setBounds (60, 75, 780, 110);
+                addAndMakeVisible (*led);
+                auto* lp = led.get();
+                extraMeters = [lp, src = takeGr (proc.grBus)] { lp->setDb (src()); };
+                comps.push_back (std::move (led));
+            }
+            knob ("busThr", "THRESHOLD", { "-20", "", "", "", "+10" }, 30, 215, 190, 220);
+            knob ("busRatioSel", "RATIO", { "2", "4", "10" }, 230, 225, 150, 190, true, -200.0f, 220.0f);
+            knob ("busAtkSel", "ATTACK", { ".1", ".3", "1", "3", "10", "30" }, 390, 225, 150, 190, true, -200.0f, 220.0f);
+            knob ("busRelSel", "RELEASE", { ".1", ".3", ".6", "1.2", "A" }, 550, 225, 150, 190, true, -200.0f, 220.0f);
+            knob ("busOut", "MAKE-UP", pm12, 710, 225, 160, 190);
+            note = juce::String (juce::CharPointer_UTF8 ("ataque en ms · release en segundos · A = AUTO (rápido en picos, lento si comprime seguido)"));
             break;
         }
 
         case P::M_DEESS:
         {
-            title = "DE-ESSER"; sub = juce::String (juce::CharPointer_UTF8 ("SPLIT BAND · VOZ")); origin = "ESTILO PRO-DS";
+            title = "DE-ESSER"; sub = juce::String (juce::CharPointer_UTF8 ("SPLIT BAND · VOZ"));
             vu (juce::String (juce::CharPointer_UTF8 ("REDUCCIÓN DE ESES")), { "15", "10", "6", "3", "0" }, 15.0f, takeGr (proc.grDeess), 300, 70, 300, 190);
             knob ("deessAmount", "THRESHOLD", pct, 60, 280, 200, 220);
-            knob ("deessFreq", "FREQ", { "2k", "", "", "", "12k" }, 350, 290, 200, 210);
+            knob ("deessFreq", "FREQ", { "2k", "", "", "", "12k" }, 270, 290, 170, 190);
+            knob ("deessRange", "RANGE", { "2", "", "", "", "24" }, 450, 290, 170, 190);
             choice ("deessWide", { "SPLIT", "WIDE" }, 640, 320, 200, 28);
             {
                 auto b = std::make_unique<pui::PButton> ("ESCUCHAR ESES");
@@ -229,8 +231,8 @@ void ModulePage::build (int id)
 
         case P::M_FET:
         {
-            title = "FET-76"; sub = juce::String (juce::CharPointer_UTF8 ("LIMITING AMPLIFIER · REV A")); origin = "ESTILO 1176";
-            vu ("GAIN REDUCTION", { "20", "10", "7", "5", "3", "1", "0" }, 20.0f, takeGr (proc.gr1176), 20, 80, 250, 170);
+            title = "FET-76"; sub = juce::String (juce::CharPointer_UTF8 ("LIMITING AMPLIFIER · REV A"));
+            { auto& m = vu ("GAIN REDUCTION", {}, 20.0f, takeGr (proc.gr1176), 15, 80, 270, 175); m.vintage = true; m.brand = "LIMITING AMPLIFIER"; }
             choice ("c76Ratio", { "4", "8", "12", "20", "ALL" }, 295, 80, 52, 200, true);
             knob ("c76In", "INPUT", { juce::String (juce::CharPointer_UTF8 ("∞")), "48", "42", "36", "30", "24", "18", "12", "6", "0" }, 370, 70, 200, 230);
             knob ("c76Out", "OUTPUT", { "-12", "", "-6", "", "0", "", "+6", "", "+12" }, 580, 70, 200, 230);
@@ -242,8 +244,8 @@ void ModulePage::build (int id)
 
         case P::M_NY:
         {
-            title = "NY-76"; sub = juce::String (juce::CharPointer_UTF8 ("COMPRESIÓN PARALELA · NEW YORK")); origin = "1176 EN PARALELO";
-            vu ("GAIN REDUCTION", { "20", "10", "7", "5", "3", "1", "0" }, 20.0f, takeGr (proc.grNy), 20, 80, 250, 170);
+            title = "NY-76"; sub = juce::String (juce::CharPointer_UTF8 ("COMPRESIÓN PARALELA · NEW YORK"));
+            { auto& m = vu ("GAIN REDUCTION", {}, 20.0f, takeGr (proc.grNy), 15, 80, 270, 175); m.vintage = true; m.brand = "PARALLEL"; }
             choice ("nyRatio", { "4", "8", "12", "20", "ALL" }, 295, 80, 52, 200, true);
             knob ("nyIn", "INPUT", { juce::String (juce::CharPointer_UTF8 ("∞")), "48", "42", "36", "30", "24", "18", "12", "6", "0" }, 370, 70, 200, 230);
             knob ("nyOut", "OUTPUT", { "-24", "", "-12", "", "0", "+12" }, 580, 70, 200, 230);
@@ -256,7 +258,7 @@ void ModulePage::build (int id)
 
         case P::M_PULT:
         {
-            title = "TUBE-1A"; sub = "PROGRAM EQUALIZER"; origin = "ESTILO PULTEC EQP-1A";
+            title = "TUBE-1A"; sub = "PROGRAM EQUALIZER";
             knob ("pultLowFreq", "LOW FREQ", { "20", "30", "60", "100" }, 10, 80, 135, 160, true, -200.0f, 220.0f);
             knob ("pultLowBoost", "BOOST", L10(), 155, 80, 135, 160);
             knob ("pultLowAtten", "ATTEN", L10(), 300, 80, 135, 160);
@@ -265,12 +267,16 @@ void ModulePage::build (int id)
             knob ("pultHiBw", "BANDWIDTH", { "SHARP", "", "", "", "BROAD" }, 745, 80, 140, 160);
             knob ("pultAttFreq", "ATTEN SEL", { "5", "10", "20" }, 455, 300, 135, 160, true, -200.0f, 220.0f);
             knob ("pultHiAtten", "ATTEN", L10(), 600, 300, 135, 160);
+            curveGraph = std::make_unique<orv::PultecGraph> (proc);
+            curveGraph->setBounds (15, 290, 425, 220);
+            addAndMakeVisible (*curveGraph);
+            note = juce::String (juce::CharPointer_UTF8 ("truco: BOOST y ATTEN juntos en graves = realce abajo + pozo arriba (no se cancelan)"));
             break;
         }
 
         case P::M_DENS:
         {
-            title = "MULTI"; sub = juce::String (juce::CharPointer_UTF8 ("MULTIBANDA · ARRIBA / ABAJO")); origin = "ESTILO OTT";
+            title = "MULTI"; sub = juce::String (juce::CharPointer_UTF8 ("MULTIBANDA · ARRIBA / ABAJO"));
             knob ("densAmt", "DEPTH", pct, 560, 60, 170, 190);
             knob ("densSpeed", "TIME", { "FAST", "MED", "SLOW" }, 740, 60, 150, 170, true, -200.0f, 220.0f);
             knob ("densThr", "THRESHOLD", pm12, 560, 270, 130, 140);
@@ -285,37 +291,42 @@ void ModulePage::build (int id)
 
         case P::M_VT:
         {
-            title = "TUBE-5"; sub = "TUBE EQUALIZER"; origin = "ESTILO VT-5";
-            knob ("vtLoCutF", "LOW CUT", { "30", "40", "100", "400" }, 0, 70, 130, 150, true, -200.0f, 220.0f);
-            knob ("vtLoCut", "CUT", { "0", "", "", "", "18" }, 128, 70, 120, 150);
-            knob ("vtLoBoostF", "LOW BOOST", { "20", "40", "60", "100", "140" }, 256, 70, 130, 150, true, -200.0f, 220.0f);
-            knob ("vtLoBoost", "BOOST", { "0", "", "", "", "16" }, 384, 70, 120, 150);
-            knob ("vtMidF", "MID CUT", { "200", "300", "400", "500", "600", "700", "1.5k", "3k" }, 512, 70, 140, 150, true, -210.0f, 240.0f);
-            knob ("vtMid", "CUT", { "0", "", "", "", "16" }, 650, 70, 120, 150);
-            knob ("vtIn", "INPUT LEVEL", { "-9", "", "0", "", "+9" }, 775, 70, 120, 150);
-            knob ("vtHiBoostF", "HIGH BOOST", { "4k", "5k", "8k", "10k", "12k", "16k" }, 0, 300, 140, 150, true, -210.0f, 240.0f);
-            knob ("vtHiBoost", "BOOST", { "0", "", "", "", "14" }, 140, 300, 120, 150);
-            knob ("vtHfQ", "HF Q", { ".6", "", "", "", "1.7" }, 270, 300, 120, 150);
-            knob ("vtHiCutF", "HIGH CUT", { "1.7k", "4k", "10k", "28k" }, 430, 300, 140, 150, true, -200.0f, 220.0f);
-            knob ("vtHiCut", "CUT", { "0", "", "", "", "14" }, 570, 300, 120, 150);
-            toggle ("vtTube", "TUBES", 775, 340, 120, 24);
+            title = "TUBE-5"; sub = "TUBE EQUALIZER";
+            knob ("vtLoCutF", "LOW CUT", { "30", "40", "100", "400" }, 0, 60, 130, 130, true, -200.0f, 220.0f);
+            knob ("vtLoCut", "CUT", { "0", "", "", "", "18" }, 128, 60, 120, 130);
+            knob ("vtLoBoostF", "LOW BOOST", { "20", "40", "60", "100", "140" }, 256, 60, 130, 130, true, -200.0f, 220.0f);
+            knob ("vtLoBoost", "BOOST", { "0", "", "", "", "16" }, 384, 60, 120, 130);
+            knob ("vtMidF", "MID CUT", { "200", "300", "400", "500", "600", "700", "1.5k", "3k" }, 512, 60, 140, 130, true, -210.0f, 240.0f);
+            knob ("vtMid", "CUT", { "0", "", "", "", "16" }, 650, 60, 120, 130);
+            knob ("vtIn", "INPUT LEVEL", { "-9", "", "0", "", "+9" }, 775, 60, 120, 130);
+            knob ("vtHiBoostF", "HIGH BOOST", { "1.5k", "3k", "4k", "5k", "8k", "10k", "12k", "16k" }, 0, 200, 140, 130, true, -210.0f, 240.0f);
+            knob ("vtHiBoost", "BOOST", { "0", "", "", "", "14" }, 140, 200, 120, 130);
+            knob ("vtHfQ", "HF Q", { ".6", "", "", "", "1.7" }, 270, 200, 120, 130);
+            knob ("vtHiCutF", "HIGH CUT", { "1.7k", "4k", "10k", "28k" }, 430, 200, 140, 130, true, -200.0f, 220.0f);
+            knob ("vtHiCut", "CUT", { "0", "", "", "", "14" }, 570, 200, 120, 130);
+            toggle ("vtTube", "TUBES", 775, 250, 120, 24);
+            curveGraph = std::make_unique<orv::VtGraph> (proc);
+            curveGraph->setBounds (20, 345, 860, 175);
+            addAndMakeVisible (*curveGraph);
+            note = "pasos de 2 dB, como el original";
             break;
         }
 
         case P::M_LA:
         {
-            title = "OPTO-2A"; sub = "LEVELING AMPLIFIER"; origin = "ESTILO LA-2A";
-            vu ("GAIN REDUCTION", { "20", "10", "5", "3", "1", "0" }, 20.0f, takeGr (proc.grLA2A), 320, 70, 260, 180);
+            title = "OPTO-2A"; sub = "LEVELING AMPLIFIER";
+            { auto& m = vu ("GAIN REDUCTION", {}, 20.0f, takeGr (proc.grLA2A), 300, 60, 300, 200); m.vintage = true; m.brand = "LEVELING AMPLIFIER"; }
             const juce::StringArray s100 { "0", "10", "20", "30", "40", "50", "60", "70", "80", "90", "100" };
             knob ("laGain", "GAIN", s100, 40, 200, 240, 290);
             knob ("laPeak", "PEAK REDUCTION", s100, 620, 200, 240, 290);
             choice ("laMode", { "COMPRESS", "LIMIT" }, 340, 300, 220, 28);
+            note = juce::String (juce::CharPointer_UTF8 ("release en dos etapas: suelta la mitad en ~60 ms y el resto en 1 a 15 s según cuánto venía comprimiendo"));
             break;
         }
 
         case P::M_VM:
         {
-            title = "VARI-MU"; sub = "VARIABLE-MU LIMITER"; origin = "ESTILO FAIRCHILD 670";
+            title = "VARI-MU"; sub = "VARIABLE-MU LIMITER";
             vu ("GAIN REDUCTION", { "20", "14", "10", "6", "4", "2", "0" }, 20.0f, takeGr (proc.grVm), 320, 70, 260, 180);
             knob ("vmIn", "INPUT", L10(), 40, 70, 200, 220);
             knob ("vmThr", "THRESHOLD", L10(), 60, 310, 160, 190);
@@ -328,7 +339,7 @@ void ModulePage::build (int id)
 
         case P::M_AIR:
         {
-            title = "AIR"; sub = juce::String (juce::CharPointer_UTF8 ("EXCITADOR DINÁMICO DE AGUDOS")); origin = "ESTILO FRESH AIR";
+            title = "AIR"; sub = juce::String (juce::CharPointer_UTF8 ("EXCITADOR DINÁMICO DE AGUDOS"));
             knob ("airMid", "MID AIR", pct, 110, 90, 280, 300);
             knob ("airHigh", "HIGH AIR", pct, 510, 90, 280, 300);
             knob ("airTrim", "TRIM", pm12, 380, 380, 140, 150);
@@ -337,7 +348,7 @@ void ModulePage::build (int id)
 
         case P::M_RESO:
         {
-            title = "RESO"; sub = "SUPRESOR DE RESONANCIAS"; origin = "ESTILO SOOTHE";
+            title = "RESO"; sub = "SUPRESOR DE RESONANCIAS";
             vu (juce::String (juce::CharPointer_UTF8 ("REDUCCIÓN DINÁMICA")), { "12", "9", "6", "3", "0" }, 12.0f, takeGr (proc.grReso), 300, 70, 300, 180);
             knob ("resoDepth", "DEPTH", L10(), 30, 290, 190, 210);
             knob ("resoSharp", "SHARPNESS", L10(), 240, 290, 190, 210);
@@ -347,7 +358,7 @@ void ModulePage::build (int id)
         }
 
         case 20:
-            title = "REVERB"; sub = juce::String (juce::CharPointer_UTF8 ("RETURN · FDN")); origin = "ESTILO VINTAGEVERB";
+            title = "REVERB"; sub = juce::String (juce::CharPointer_UTF8 ("RETURN · FDN"));
             choice ("reverbType", { "PLATE", "HALL", "ROOM", "AMBIENCE" }, 30, 80, 480, 28);
             knob ("reverbMix", "MIX", pct, 20, 140, 200, 220);
             knob ("reverbSize", "SIZE", pct, 240, 140, 170, 190);
@@ -359,7 +370,7 @@ void ModulePage::build (int id)
             break;
 
         case 21:
-            title = "DELAY"; sub = juce::String (juce::CharPointer_UTF8 ("TAPE · ANALOG · DIGITAL · PING-PONG")); origin = "ESTILO H-DELAY";
+            title = "DELAY"; sub = juce::String (juce::CharPointer_UTF8 ("TAPE · ANALOG · DIGITAL · PING-PONG"));
             choice ("delayType", { "TAPE", "ANALOG", "DIGITAL", "PING-PONG" }, 30, 80, 480, 28);
             toggle ("delaySync", "SYNC", 540, 80, 90, 28);
             knob ("delayMix", "MIX", pct, 20, 140, 200, 220);
@@ -373,7 +384,7 @@ void ModulePage::build (int id)
 
         case 22:
         {
-            title = "DOUBLER"; sub = "CAPAS DE VOZ"; origin = "ESTILO LITHE / DOUBLER";
+            title = "DOUBLER"; sub = "CAPAS DE VOZ";
             const char* ids[8] = { "sfxDry", "sfxDouble", "sfxChorus", "sfxWide", "sfxSlap", "sfxLofi", "sfxRadio", "sfxTape" };
             const char* nm[8]  = { "ORIGINAL", "DOUBLE", "CHORUS", "WIDE", "SLAP", "LO-FI", "RADIO", "TAPE" };
             for (int i = 0; i < 8; ++i) toggle (ids[i], nm[i], 10 + i * 110, 80, 100, 26);
@@ -442,6 +453,7 @@ void ModulePage::updateMeters()
     for (auto& v : vus) v.first->setDb (v.second());
     if (extraMeters) extraMeters();
     if (eq) eq->repaint();
+    if (curveGraph) curveGraph->repaint();
     if (pageId == OhRightVoxAudioProcessor::M_DENS) repaint (20, 70, 520, 320);
 }
 

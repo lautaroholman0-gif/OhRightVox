@@ -211,9 +211,74 @@ namespace pui
     {
     public:
         PVu (juce::String lab, juce::StringArray sc, float maxDbIn) : label (std::move (lab)), scale (std::move (sc)), maxDb (maxDbIn) {}
-        void setDb (float db) { value += 0.35f * (db - value); repaint(); }
+        // vintage = cara de VU real (1176 / LA-2A): escala -20..+3 VU, la aguja descansa en 0 y cae con la reducción
+        bool vintage = false; juce::String brand;
+        void setDb (float db)
+        {
+            // balística de VU (ANSI C16.5): aguja con masa y resorte, ~300 ms al 99 %, sobrepico ~1,5 %
+            const float wn = 13.0f, z = 0.78f, dt = (1.0f / 30.0f) / 8.0f;
+            for (int i = 0; i < 8; ++i) { const float acc = wn * wn * (db - value) - 2.0f * z * wn * vel; vel += acc * dt; value += vel * dt; }
+            value = juce::jlimit (-2.0f, maxDb + 4.0f, value);
+            repaint();
+        }
+        static float vuPos (float dbVu) { return std::pow (10.0f, (juce::jlimit (-24.0f, 3.5f, dbVu) - 3.0f) / 20.0f); }   // posición real de un VU (lineal en tensión)
+        void paintVintage (juce::Graphics& g)
+        {
+            auto b = getLocalBounds().toFloat().reduced (2.0f);
+            g.setColour (juce::Colour (0xff15130f)); g.fillRoundedRectangle (b, 6.0f);
+            auto f = b.reduced (7.0f);
+            juce::ColourGradient cg (juce::Colour (0xfff3e3b5), f.getCentreX(), f.getY(), juce::Colour (0xffd9bf7e), f.getCentreX(), f.getBottom(), false);
+            g.setGradientFill (cg); g.fillRoundedRectangle (f, 3.0f);
+            const float cx = f.getCentreX(), cy = f.getBottom() + f.getHeight() * 0.30f;
+            const float r = juce::jmin (f.getHeight() * 0.95f, (f.getWidth() - 34.0f) / 1.18f - f.getHeight() * 0.15f);
+            const float a0 = -juce::MathConstants<float>::pi * 0.70f, a1 = -juce::MathConstants<float>::pi * 0.30f;
+            auto ang = [&] (float dbVu) { return a0 + (a1 - a0) * (vuPos (dbVu) - vuPos (-20.0f)) / (1.0f - vuPos (-20.0f)); };
+            auto pt = [&] (float a, float rr) { return juce::Point<float> (cx + rr * std::cos (a), cy + rr * std::sin (a)); };
+            const auto ink = juce::Colour (0xff1c1a16), red = juce::Colour (0xffc0281e);
+            // arco negro (-20..0) y rojo (0..+3)
+            auto arc = [&] (float d0, float d1, juce::Colour c, float th)
+            { juce::Path p; p.addCentredArc (cx, cy, r, r, 0.0f, ang (d0) + juce::MathConstants<float>::halfPi, ang (d1) + juce::MathConstants<float>::halfPi, true);
+              g.setColour (c); g.strokePath (p, juce::PathStrokeType (th)); };
+            arc (-20.0f, 0.0f, ink, 1.2f); arc (0.0f, 3.0f, red, 4.0f);
+            g.setFont (juce::FontOptions (juce::jmax (8.0f, f.getHeight() * 0.085f)).withStyle ("Bold"));
+            for (float d : { -20.0f, -10.0f, -7.0f, -5.0f, -3.0f, -2.0f, -1.0f, 0.0f, 1.0f, 2.0f, 3.0f })
+            {
+                const float a = ang (d); const bool hot = d > 0.0f;
+                g.setColour (hot ? red : ink);
+                g.drawLine (juce::Line<float> (pt (a, r), pt (a, r + f.getHeight() * 0.07f)), 1.2f);
+                if (d == -2.0f) continue;
+                const auto lp = pt (a, r + f.getHeight() * 0.15f);
+                g.drawText (d > 0.0f ? "+" + juce::String ((int) d) : juce::String ((int) std::abs (d)), juce::Rectangle<float> (26.0f, 12.0f).withCentre (lp), juce::Justification::centred);
+            }
+            // escala de porcentaje de abajo (como el VU original)
+            g.setFont (juce::FontOptions (juce::jmax (7.0f, f.getHeight() * 0.065f)));
+            g.setColour (ink.withAlpha (0.75f));
+            for (int pc : { 0, 20, 40, 60, 80, 100 })
+            {
+                const float d = pc == 0 ? -24.0f : 20.0f * std::log10 (pc / 100.0f);
+                if (pc == 0) continue;
+                const float a = ang (d);
+                g.drawLine (juce::Line<float> (pt (a, r - 2.0f), pt (a, r - f.getHeight() * 0.06f)), 1.0f);
+                g.drawText (juce::String (pc), juce::Rectangle<float> (24.0f, 10.0f).withCentre (pt (a, r - f.getHeight() * 0.13f)), juce::Justification::centred);
+            }
+            g.setColour (ink);
+            g.setFont (juce::FontOptions (f.getHeight() * 0.14f).withStyle ("Bold"));
+            g.drawText ("VU", juce::Rectangle<float> (60.0f, f.getHeight() * 0.16f).withCentre ({ cx, f.getY() + f.getHeight() * 0.66f }), juce::Justification::centred);
+            g.setFont (juce::FontOptions (juce::jmax (7.0f, f.getHeight() * 0.06f)));
+            g.drawText (brand, juce::Rectangle<float> (f.getWidth(), 12.0f).withCentre ({ cx, f.getY() + f.getHeight() * 0.80f }), juce::Justification::centred);
+            // aguja: 0 VU = sin reducción; cae hacia la izquierda con la reducción
+            const float a = ang (-value);
+            g.setColour (ink); g.drawLine (juce::Line<float> (pt (a, f.getHeight() * 0.42f), pt (a, r + f.getHeight() * 0.05f)), 1.6f);
+            // tapa del pivote (la sombra de abajo del original)
+            g.setColour (juce::Colour (0xff15130f)); g.fillRect (f.withTop (f.getBottom() - f.getHeight() * 0.12f));
+            g.setColour (juce::Colours::white.withAlpha (0.75f));
+            g.setFont (juce::FontOptions (9.0f).withStyle ("Bold"));
+            g.drawText (label + "   -" + juce::String (juce::jmax (0.0f, value), 1) + " dB", f.withTop (f.getBottom() - f.getHeight() * 0.12f), juce::Justification::centred);
+            g.setColour (juce::Colours::white.withAlpha (0.10f)); g.fillRoundedRectangle (f.withHeight (f.getHeight() * 0.22f), 3.0f);   // reflejo del vidrio
+        }
         void paint (juce::Graphics& g) override
         {
+            if (vintage) { paintVintage (g); return; }
             auto b = getLocalBounds().toFloat().reduced (1.0f);
             g.setColour (white (0.2f)); g.drawRect (b, 1.0f);
             const float cx = b.getCentreX(), cy = b.getBottom() + b.getHeight() * 0.1f, r = b.getHeight() * 0.82f;
@@ -241,7 +306,48 @@ namespace pui
             text (g, "-" + juce::String (value, 1) + " dB", b.getRight() - 6, b.getY() + 16, 10.0f, 0.85f, juce::Justification::centredRight, true, 80.0f);
         }
     private:
-        juce::String label; juce::StringArray scale; float maxDb; float value = 0.0f;
+        juce::String label; juce::StringArray scale; float maxDb; float value = 0.0f, vel = 0.0f;
+    };
+
+    //==============================================================================
+    // Escalera de LEDs de reducción, como la consola SSL: 1 2 3 4 6 8 10 14 20 dB
+    class LedGr : public juce::Component
+    {
+    public:
+        void setDb (float db)
+        {
+            value = db > value ? db : value + 0.25f * (db - value);   // sube al instante, baja suave
+            peakHold = value >= peakHold ? (holdFrames = 24, value) : (--holdFrames > 0 ? peakHold : peakHold * 0.9f);
+            repaint();
+        }
+        void paint (juce::Graphics& g) override
+        {
+            static const float steps[9] = { 1, 2, 3, 4, 6, 8, 10, 14, 20 };
+            auto b = getLocalBounds().toFloat();
+            g.setColour (juce::Colour (0xff0e0f12)); g.fillRoundedRectangle (b, 6.0f);
+            g.setColour (juce::Colours::white.withAlpha (0.12f)); g.drawRoundedRectangle (b.reduced (0.5f), 6.0f, 1.0f);
+            auto in = b.reduced (18.0f, 14.0f);
+            const float slot = in.getWidth() / 9.0f, ledW = slot * 0.62f, ledH = juce::jmin (in.getHeight() * 0.42f, 26.0f);
+            for (int i = 0; i < 9; ++i)
+            {
+                const float x = in.getX() + slot * ((float) i + 0.5f);
+                const bool lit = value >= steps[i] - 0.05f, held = ! lit && peakHold >= steps[i] - 0.05f;
+                const auto c = i < 4 ? juce::Colour (0xff3ddc6a) : (i < 7 ? juce::Colour (0xffffc93c) : juce::Colour (0xffff3b30));
+                auto led = juce::Rectangle<float> (ledW, ledH).withCentre ({ x, in.getY() + ledH * 0.5f + 2.0f });
+                if (lit) { g.setColour (c.withAlpha (0.35f)); g.fillRoundedRectangle (led.expanded (5.0f), 6.0f); }
+                g.setColour (lit ? c : (held ? c.withAlpha (0.45f) : c.withAlpha (0.10f)));
+                g.fillRoundedRectangle (led, 3.0f);
+                g.setColour (juce::Colours::white.withAlpha (lit ? 0.9f : 0.45f));
+                g.setFont (juce::FontOptions (11.0f).withStyle ("Bold"));
+                g.drawText (juce::String ((int) steps[i]), juce::Rectangle<float> (slot, 14.0f).withCentre ({ x, led.getBottom() + 14.0f }), juce::Justification::centred);
+            }
+            g.setColour (juce::Colours::white.withAlpha (0.55f));
+            g.setFont (juce::FontOptions (10.0f).withStyle ("Bold"));
+            g.drawText ("GAIN REDUCTION  dB", in.withTop (in.getBottom() - 12.0f), juce::Justification::centredLeft);
+            g.drawText ((value >= 0.05f ? "-" : "") + juce::String (juce::jmax (0.0f, value), 1) + " dB", in.withTop (in.getBottom() - 12.0f), juce::Justification::centredRight);
+        }
+    private:
+        float value = 0.0f, peakHold = 0.0f; int holdFrames = 0;
     };
 
     //==============================================================================

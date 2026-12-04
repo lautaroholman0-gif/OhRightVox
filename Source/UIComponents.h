@@ -938,6 +938,51 @@ namespace orv
     };
 
     //--------------------------------------------------------------------------
+    // TUBE-5: la curva que está sonando (mismos filtros del procesador)
+    class VtGraph : public GraphBase
+    {
+    public:
+        explicit VtGraph (OhRightVoxAudioProcessor& p) : GraphBase (p, col::amber) {}
+        void paint (juce::Graphics& g) override
+        {
+            drawFrame (g);
+            const auto r = getLocalBounds().toFloat().reduced (28.0f, 12.0f).withTrimmedBottom (10.0f);
+            const auto c = param ("vtOn") > 0.5f ? accent : col::off;
+            const double sr = proc.getSampleRate() > 0.0 ? proc.getSampleRate() : 48000.0;
+            auto xF = [&] (float f) { return r.getX() + r.getWidth() * std::log10 (f / 20.0f) / 3.0f; };
+            auto yDb = [&] (float db) { return juce::jmap (juce::jlimit (-18.0f, 18.0f, db), 18.0f, -18.0f, r.getY(), r.getBottom()); };
+            g.setFont (font (9.0f));
+            for (float f : { 50.0f, 100.0f, 200.0f, 500.0f, 1000.0f, 2000.0f, 5000.0f, 10000.0f })
+            {
+                line (g, xF (f), r.getY(), xF (f), r.getBottom(), 0.07f);
+                g.setColour (col::dim);
+                g.drawText (f >= 1000.0f ? juce::String ((int) (f / 1000)) + "k" : juce::String ((int) f), (int) xF (f) - 14, (int) r.getBottom() + 1, 28, 10, juce::Justification::centred);
+            }
+            for (float db : { -12.0f, -6.0f, 0.0f, 6.0f, 12.0f })
+            {
+                line (g, r.getX(), yDb (db), r.getRight(), yDb (db), std::abs (db) < 1.0f ? 0.22f : 0.06f);
+                g.setColour (col::dim);
+                g.drawText (juce::String ((int) db), (int) r.getX() - 24, (int) yDb (db) - 5, 20, 10, juce::Justification::right);
+            }
+            float v[11]; for (int i = 0; i < 11; ++i) v[i] = proc.vtCache[i];
+            if (v[0] <= 0.0f) return;
+            juce::dsp::IIR::Coefficients<float>::Ptr k[5];
+            OhRightVoxAudioProcessor::vtMakeCoeffs (sr, v, k);
+            juce::Path curve; const float y0 = yDb (0.0f);
+            for (int px = 0; px <= (int) r.getWidth(); px += 2)
+            {
+                const float f = 20.0f * std::pow (10.0f, 3.0f * (float) px / r.getWidth());
+                float mag = 1.0f; for (auto& q : k) mag *= (float) q->getMagnitudeForFrequency (f, sr);
+                const float y = yDb (juce::Decibels::gainToDecibels (mag, -60.0f));
+                if (px == 0) curve.startNewSubPath (r.getX(), y); else curve.lineTo (r.getX() + (float) px, y);
+            }
+            juce::Path fill (curve); fill.lineTo (r.getRight(), y0); fill.lineTo (r.getX(), y0); fill.closeSubPath();
+            g.setColour (c.withAlpha (0.16f)); g.fillPath (fill);
+            strokeGlow (g, curve, c, 2.2f);
+        }
+    };
+
+    //--------------------------------------------------------------------------
     // EQ de 7 puntos: se arrastran directamente en el gráfico; el punto elegido se afina con las perillas
     class EqGraph : public GraphBase
     {
@@ -947,17 +992,18 @@ namespace orv
 
         static const NodeDef& node (int i)
         {
-            const juce::Colour nc (0xffdcd2f5);
+            static const juce::Colour pc[8] = { juce::Colour (0xffff6b6b), juce::Colour (0xffffa94d), juce::Colour (0xffffe066), juce::Colour (0xff8ce99a),
+                                                juce::Colour (0xff66d9e8), juce::Colour (0xff74c0fc), juce::Colour (0xffb197fc), juce::Colour (0xfff783ac) };
             static const NodeDef defs[numNodes] = {
                 { "hpfFreq",     nullptr,       nullptr,      "LOW CUT",  col::text, nullptr,        "hpfOn" },
-                { "eqLowFreq",   "eqLowGain",   "eqLowQ",     "1",        nc, "eqLowType",   "eqLowOn" },
-                { "eqMidFreq",   "eqMidGain",   "eqMidQ",     "2",        nc, "eqMidType",   "eqMidOn" },
-                { "eqHiMidFreq", "eqHiMidGain", "eqHiMidQ",   "3",        nc, "eqHiMidType", "eqHiMidOn" },
-                { "eqHighFreq",  "eqHighGain",  "eqHighQ",    "4",        nc, "eqHighType",  "eqHighOn" },
-                { "eqLoMidFreq", "eqLoMidGain", "eqLoMidQ",   "5",        nc, "eqLoMidType", "eqLoMidOn" },
-                { "eqPresFreq",  "eqPresGain",  "eqPresQ",    "6",        nc, "eqPresType",  "eqPresOn" },
-                { "eqX1Freq",    "eqX1Gain",    "eqX1Q",      "7",        nc, "eqX1Type",    "eqX1On" },
-                { "eqX2Freq",    "eqX2Gain",    "eqX2Q",      "8",        nc, "eqX2Type",   "eqX2On" },
+                { "eqLowFreq",   "eqLowGain",   "eqLowQ",     "1",        pc[0], "eqLowType",   "eqLowOn" },
+                { "eqMidFreq",   "eqMidGain",   "eqMidQ",     "2",        pc[1], "eqMidType",   "eqMidOn" },
+                { "eqHiMidFreq", "eqHiMidGain", "eqHiMidQ",   "3",        pc[2], "eqHiMidType", "eqHiMidOn" },
+                { "eqHighFreq",  "eqHighGain",  "eqHighQ",    "4",        pc[3], "eqHighType",  "eqHighOn" },
+                { "eqLoMidFreq", "eqLoMidGain", "eqLoMidQ",   "5",        pc[4], "eqLoMidType", "eqLoMidOn" },
+                { "eqPresFreq",  "eqPresGain",  "eqPresQ",    "6",        pc[5], "eqPresType",  "eqPresOn" },
+                { "eqX1Freq",    "eqX1Gain",    "eqX1Q",      "7",        pc[6], "eqX1Type",    "eqX1On" },
+                { "eqX2Freq",    "eqX2Gain",    "eqX2Q",      "8",        pc[7], "eqX2Type",   "eqX2On" },
                 { "lpfFreq",     nullptr,       nullptr,      "HIGH CUT", col::text, nullptr,    "lpfOn" } };
             return defs[i];
         }
@@ -995,38 +1041,24 @@ namespace orv
             {
                 constexpr int N = 2048;
                 const double sr0 = proc.getSampleRate() > 0.0 ? proc.getSampleRate() : 48000.0;
-                // barras de espectro (como un analizador moderno): gris atrás, violeta abajo, un hilo claro arriba
-                const int nBars = 64;
-                const float slot = r.getWidth() / (float) nBars;
-                for (int i = 0; i < nBars; ++i)
+                // analizador tipo Pro-Q: curva suave rellena, suavizada en tercios de octava
+                juce::Path sp; bool started = false;
+                for (int px = 0; px <= (int) r.getWidth(); px += 3)
                 {
-                    const float x0 = r.getX() + (float) i * slot, x1 = x0 + slot;
-                    const float b0 = fOfX (x0) * (float) N / (float) sr0;
-                    const float b1 = fOfX (x1) * (float) N / (float) sr0;
-                    float v = -100.0f;
-                    if (b1 - b0 < 1.0f)
-                    {
-                        const float bc = 0.5f * (b0 + b1);
-                        const int i0 = juce::jlimit (1, N / 2 - 2, (int) bc);
-                        const float fr = juce::jlimit (0.0f, 1.0f, bc - (float) i0);
-                        v = spec[i0] * (1.0f - fr) + spec[i0 + 1] * fr;
-                    }
-                    else
-                        for (int k = juce::jmax (1, (int) b0); k <= juce::jmin (N / 2 - 1, (int) b1); ++k)
-                            v = juce::jmax (v, spec[k]);
-                    const float y = juce::jmap (juce::jlimit (-80.0f, -20.0f, v), -80.0f, -20.0f, r.getBottom(), r.getY());   // piso: el ruido muy bajito no se dibuja
-                    const float h = r.getBottom() - y;
-                    if (h < 1.5f) continue;
-                    const float bw = juce::jmax (1.5f, slot - 1.5f);
-                    g.setColour (juce::Colour (0xff8b8b97).withAlpha (0.28f));
-                    g.fillRect (x0 + 0.5f, y, bw, h);
-                    g.setColour (col::teal.withAlpha (0.55f));
-                    g.fillRect (x0 + 0.5f, r.getBottom() - h * 0.55f, bw, h * 0.55f);
-                    g.setColour (juce::Colour (0xffe3d5ff).withAlpha (0.55f));
-                    g.fillRect (x0 + 0.5f, r.getBottom() - h * 0.68f, bw, h * 0.13f);
-                    g.setColour (juce::Colours::white.withAlpha (0.75f));
-                    g.fillRect (x0 + 0.5f, r.getBottom() - h * 0.72f, bw, juce::jmin (2.0f, h * 0.04f + 0.5f));
+                    const float f = fOfX (r.getX() + (float) px);
+                    const float b0 = f * 0.89f * (float) N / (float) sr0, b1 = f * 1.12f * (float) N / (float) sr0;
+                    float acc = 0.0f; int n = 0;
+                    for (int k = juce::jmax (1, (int) b0); k <= juce::jmin (N / 2 - 1, juce::jmax ((int) b0 + 1, (int) b1)); ++k) { acc += juce::Decibels::decibelsToGain (spec[k]); ++n; }
+                    const float v = n > 0 ? juce::Decibels::gainToDecibels (acc / (float) n, -100.0f) : -100.0f;
+                    smooth[(size_t) juce::jmin (px / 3, 399)] += 0.35f * (v - smooth[(size_t) juce::jmin (px / 3, 399)]);
+                    const float y = juce::jmap (juce::jlimit (-90.0f, -18.0f, smooth[(size_t) juce::jmin (px / 3, 399)]), -90.0f, -18.0f, r.getBottom(), r.getY() + r.getHeight() * 0.15f);
+                    if (! started) { sp.startNewSubPath (r.getX(), y); started = true; } else sp.lineTo (r.getX() + (float) px, y);
                 }
+                juce::Path spf (sp); spf.lineTo (r.getRight(), r.getBottom()); spf.lineTo (r.getX(), r.getBottom()); spf.closeSubPath();
+                g.setGradientFill (juce::ColourGradient (juce::Colour (0xff6f7cff).withAlpha (0.28f), 0.0f, r.getY(), juce::Colour (0xff6f7cff).withAlpha (0.04f), 0.0f, r.getBottom(), false));
+                g.fillPath (spf);
+                g.setColour (juce::Colours::white.withAlpha (0.25f));
+                g.strokePath (sp, juce::PathStrokeType (1.0f));
             }
 
             // curva total del EQ (calculada con los mismos filtros del procesador)
@@ -1076,9 +1108,24 @@ namespace orv
             fill.lineTo (r.getRight(), y0);
             fill.lineTo (r.getX(), y0);
             fill.closeSubPath();
-            g.setColour (col::teal.withAlpha (0.16f));
+            // cada banda con su color, suave, como en Pro-Q
+            for (int i = 1; i <= 8; ++i)
+            {
+                if (! nodeIsOn (i)) continue;
+                juce::Path bc; const auto& c0 = cb[(size_t) (i - 1)];
+                for (int px = 0; px <= (int) r.getWidth(); px += 3)
+                {
+                    const float y = yDb (juce::Decibels::gainToDecibels ((float) c0->getMagnitudeForFrequency (fOfX (r.getX() + (float) px), sr), -60.0f));
+                    if (px == 0) bc.startNewSubPath (r.getX(), y); else bc.lineTo (r.getX() + (float) px, y);
+                }
+                juce::Path bf (bc); bf.lineTo (r.getRight(), y0); bf.lineTo (r.getX(), y0); bf.closeSubPath();
+                const auto nc = node (i).colour;
+                g.setColour (nc.withAlpha (i == selected || i == hover ? 0.22f : 0.10f)); g.fillPath (bf);
+                g.setColour (nc.withAlpha (0.55f)); g.strokePath (bc, juce::PathStrokeType (1.0f));
+            }
+            g.setColour (juce::Colours::white.withAlpha (0.06f));
             g.fillPath (fill);
-            strokeGlow (g, curve, col::teal, 2.5f);
+            strokeGlow (g, curve, juce::Colours::white, 2.2f);
 
             // puntos
             std::vector<juce::Rectangle<float>> placedLabels;
@@ -1120,7 +1167,7 @@ namespace orv
                 {
                     g.setColour (n.colour);
                     g.fillEllipse (p.x - rad, p.y - rad, rad * 2.0f, rad * 2.0f);
-                    g.setColour (isSel ? col::teal : juce::Colour (0xff0a1218));
+                    g.setColour (isSel ? juce::Colours::white : juce::Colour (0xff0a1218));
                     g.drawEllipse (p.x - rad, p.y - rad, rad * 2.0f, rad * 2.0f, isSel ? 2.4f : 2.0f);
                     g.setColour (juce::Colour (0xff0a1218));
                     g.setFont (font (11.0f, true));
@@ -1332,6 +1379,7 @@ namespace orv
 
         bool soloHeld = false;
         int hover = -1, dragging = -1, selected = 2;
+        std::array<float, 400> smooth { [] { std::array<float, 400> a {}; a.fill (-100.0f); return a; }() };
         bool nodeIsOn (int i) const { return param (node (i).on) > 0.5f; }
     };
 }

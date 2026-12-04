@@ -214,12 +214,14 @@ namespace orvdsp
             static const float ratios[5] = { 4.0f, 8.0f, 12.0f, 20.0f, 20.0f };
             Params p;
             p.all = ratioIdx == 4;
-            const float inDb = (inKnob - 33.3f) * 0.45f;            // 33 = 0 dB, 100 = +30 dB
+            const float inDb = (inKnob - 40.0f) * 0.45f;            // 40 = 0 dB (≈ '24' en el 1176: compresión moderada en voz)
             p.inG = juce::Decibels::decibelsToGain (inDb);
-            p.thrDb = p.all ? -18.0f : -14.0f;
+            static const float thrOfs[5] = { 0.0f, 1.5f, 3.0f, 4.5f, -4.0f };   // en el 1176 el umbral sube con el ratio
+            p.thrDb = -14.0f + thrOfs[juce::jlimit (0, 4, ratioIdx)];
             p.ratio = ratios[juce::jlimit (0, 4, ratioIdx)];
             p.knee = p.all ? 2.0f : 5.0f;                             // el FET tiene rodilla bastante dura
-            const float a = atkMs * (p.all ? 0.5f : 1.0f), r = relMs * (p.all ? 0.6f : 1.0f);
+            static const float atkMul[5] = { 1.0f, 1.15f, 1.3f, 1.6f, 0.5f };    // ratios altos: ataque algo más lento (como el original)
+            const float a = atkMs * atkMul[juce::jlimit (0, 4, ratioIdx)], r = relMs * (p.all ? 0.6f : 1.0f);
             p.atkF = std::exp (-1.0f / (juce::jmax (0.01f, a) * 0.001f * sr));
             p.atkS = std::exp (-1.0f / (juce::jmax (0.01f, a) * 6.0f * 0.001f * sr));
             p.relF = std::exp (-1.0f / (juce::jmax (15.0f, r * 0.2f) * 0.001f * sr));
@@ -278,8 +280,8 @@ namespace orvdsp
     {
         PultecSettings s;
         s.v[0] = lowFreqHz(lowIdx);
-        s.v[1] = lowBoost * 1.4f;                     // 0..10 -> 0..+14 dB
-        s.v[2] = -lowAtten * 1.6f;                    // 0..10 -> 0..-16 dB
+        s.v[1] = lowBoost * 1.35f;                    // 0..10 -> 0..+13.5 dB (como el manual del EQP-1A)
+        s.v[2] = -lowAtten * 1.75f;                   // 0..10 -> 0..-17.5 dB
         s.v[3] = hiBoostHz(hiIdx);
         s.v[4] = hiBoost * 1.6f;                      // 0..10 -> 0..+16 dB
         s.v[5] = 3.0f * std::pow(0.35f / 3.0f, juce::jlimit(0.0f, 10.0f, bandwidth) / 10.0f);   // 0 = agudo, 10 = ancho
@@ -293,8 +295,11 @@ namespace orvdsp
     {
         auto g = [](float db) { return juce::Decibels::decibelsToGain(db); };
         const float nyq = (float) (0.45 * sr);
-        out[0] = C::makeLowShelf(sr, juce::jmin(s.v[0], nyq), 0.6f, g(s.v[1]));
-        out[1] = C::makeLowShelf(sr, juce::jmin(s.v[0] * 0.55f, nyq), 0.6f, g(s.v[2]));
+        // Los dos circuitos interactúan: cuanto más boost, más arriba y más ancha queda la atenuación.
+        // Resultado (60 Hz, boost 5 + atten 5): ≈ +3 dB debajo de 30 Hz y un pozo de ≈ -2 dB entre 100 y 300 Hz.
+        const float w = juce::jlimit(0.0f, 1.0f, s.v[1] / 4.0f);
+        out[0] = C::makeLowShelf(sr, juce::jmin(s.v[0], nyq), 0.7f, g(s.v[1]));
+        out[1] = C::makeLowShelf(sr, juce::jmin(s.v[0] * (1.0f + w), nyq), 0.55f - 0.25f * w, g(s.v[2] * (1.0f - 0.5f * w)));
         out[2] = C::makePeakFilter(sr, juce::jmin(s.v[3], nyq), s.v[5], g(s.v[4]));
         out[3] = C::makeHighShelf(sr, juce::jmin(s.v[6], nyq), 0.6f, g(s.v[7]));
     }
@@ -398,16 +403,16 @@ private:
     // BUS-4K
     Filter busF[2][4];
     float busCache[10] = {};
-    float busEnv = 0.0f, busGr = 0.0f;
+    float busEnv = 0.0f, busGr = 0.0f, busGrS = 0.0f;
     // VARI-MU
     float vmEnv = 0.0f, vmGr = 0.0f, vmGrSlow = 0.0f, vmGrSlow2 = 0.0f;
     orvdsp::AdaaTanh adaaVm[2];
     // AIR
     Filter airMidF[2], airHiF[2];
-    float airEnvM = 0.0f, airEnvH = 0.0f;
+    float airEnvM = 0.0f, airEnvH = 0.0f, airEnvF = 0.0f; Filter airExcF[2];
     orvdsp::AdaaTanh adaaAir[2][2];
     // RESO
-    static constexpr int resoN = 7;
+    static constexpr int resoN = 14;
     Filter resoBp[2][resoN];
     float resoEnv[resoN] = {}, resoGr[resoN] = {}, resoRef = 0.0f;
     float resoCache[2] = { -1.0f, -1.0f };
@@ -437,11 +442,11 @@ private:
     float eqCache[44] = {};
     Filter hpfX[2][3];   // etapas extra del corte de graves (24 y 48 dB/oct)
     int hpfStages = 1;
-    float laMs = 0.0f;
+    float laMs = 0.0f, laSlow = 0.0f, laMem = 0.0f, laHp[2] = {};
     float vtDc[2][2] = {};
     float state1176 = 0.0f, stF1176 = 0.0f, stS1176 = 0.0f, stateLA = 0.0f;
     orvdsp::Fet76 fetMain, fetNy;   // reducción de ganancia actual (dB)
-    orvdsp::Os2 osColor[2], osFet[2], osVt[2], osTape[2], osDly[2];
+    orvdsp::Os2 osColor[2], osFet[2], osVt[2], osVtOut[2], osTape[2], osDly[2];
     orvdsp::AdaaTanh adaaRadio[2], adaaRadio2[2];
     float radioEnv[2] = {}, radioDc[2] = {};
     float dsLow[2][2] = {}, deessLowEnv = 0.0f, sibSm = 0.0f;
@@ -449,7 +454,10 @@ private:
 
     // TUBE-5 EQ (estilo VT-5: low cut, low boost, mid cut, high boost con Q, high cut)
     Filter vtLoCut[2], vtLoBoost[2], vtMid[2], vtHiBoost[2], vtHiCut[2];
-    float vtCache[11] = {};
+public:
+    float vtCache[11] = {};   // lo lee el gráfico del TUBE-5
+    static void vtMakeCoeffs(double sr, const float (&v)[11], juce::dsp::IIR::Coefficients<float>::Ptr (&out)[5]);
+private:
 
     // DENSITY (multibanda, compresión hacia arriba y hacia abajo)
     juce::dsp::LinkwitzRileyFilter<float> dLp1, dHp1, dLp2, dHp2, dAp2;
