@@ -524,7 +524,7 @@ private:
     std::vector<float> delayBuf[2];
     int delaySize = 0, delayWrite = 0;
     float fbLp[2] = { 0.0f, 0.0f };
-    float dTimeSm = -1.0f, dWetSm = 0.0f, dNormSm = 1.0f, dFbSm = 0.0f;   // valores suavizados del delay (evitan clics)
+    float dTimeSm = -1.0f, dTimeSmR = -1.0f, dWetSm = 0.0f, dNormSm = 1.0f, dFbSm = 0.0f;   // valores suavizados del delay (evitan clics)
     float dEq[2][4] = {};                  // filtros de tono del delay (low cut / high cut, 12 dB/oct)
     Filter revLo[2], revHi[2];             // tono extra de la reverb
     float lfoPhase = 0.0f;

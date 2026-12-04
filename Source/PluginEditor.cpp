@@ -368,7 +368,8 @@ void ModulePage::build (int id)
         case 21:
             title = "DELAY"; sub = juce::String (juce::CharPointer_UTF8 ("TAPE · ANALOG · DIGITAL · PING-PONG"));
             choice ("delayType", { "TAPE", "ANALOG", "DIGITAL", "PING-PONG" }, 30, 80, 480, 28);
-            toggle ("delaySync", "SYNC", 540, 80, 90, 28);
+            toggle ("delaySync", "SYNC", 520, 80, 80, 28);
+            toggle ("delayLR", "L/R", 610, 80, 80, 28);
             knob ("delayMix", "MIX", pct, 20, 140, 200, 220);
             knob ("delayTime", "TIME", { "20", "", "", "", "1000" }, 240, 140, 170, 190);
             knob ("delayDiv", "NOTE", { "1/1", "", "", "", "1/4", "", "", "1/8", "", "", "1/16", "", "", "1/32" }, 430, 140, 170, 190, true);
@@ -376,6 +377,8 @@ void ModulePage::build (int id)
             knob ("delayLow", "LOW CUT", { "20", "", "", "", "2k" }, 240, 360, 140, 160);
             knob ("delayHigh", "HIGH CUT", { "500", "", "", "", "20k" }, 400, 360, 140, 160);
             knob ("delayDuck", "DUCK", pct, 560, 360, 140, 160);
+            knob ("delayTimeR", "TIME R", { "20", "", "", "", "1000" }, 20, 380, 100, 130);
+            knob ("delayDivR", "NOTE R", { "1/1", "", "", "", "1/4", "", "", "1/8", "", "", "1/16", "", "", "1/32" }, 120, 380, 100, 130, true);
             break;
 
         case 22:
