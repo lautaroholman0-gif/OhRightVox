@@ -6,9 +6,9 @@ Plugin VST3 para macOS hecho con JUCE y CMake. CMake descarga JUCE al compilar.
 - INPUT GAIN + medidor estéreo con zona óptima para voz (-18 a -12 dB)
 - NOISE GATE y PARAMETRIC EQ de 5 puntos
 - DE-ESSER (AMOUNT + FREQUENCY + botón SOLO para escuchar la banda)
-- FET-76 Compressor (Input en %, Output, Attack, Release, ratio), estilo 1176
-- OPTO-2A Compressor (gain, peak reduction, compress/limit), estilo LA-2A
-- TUBE-1A EQ, estilo Pultec EQP-1A (low boost/atten, high boost/bandwidth/atten)
+- FET-76 Compressor (Input en %, Output, Attack, Release, ratio)
+- OPTO-2A Compressor (gain, peak reduction, compress/limit)
+- TUBE-1A EQ (low boost/atten, high boost/bandwidth/atten)
 - DELAY (en ms o SYNC al tempo del DAW) y REVERB (plate, hall, room, ambience), cada uno con botón de encendido; el MIX no sube el volumen; el Tube EQ va antes de ellos
 - OUTPUT TRIM + medidor estéreo
 
