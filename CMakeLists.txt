@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.22)
-project(OhRightVox VERSION 0.4.1)
+project(OhRightVox VERSION 0.4.2)
 
 # JUCE se descarga solo al compilar; no hace falta Projucer.
 include(FetchContent)
