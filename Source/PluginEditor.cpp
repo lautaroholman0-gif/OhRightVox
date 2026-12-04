@@ -25,10 +25,9 @@ namespace
     // alias de artistas y canciones → nombre del preset
     struct Alias { const char* key; const char* preset; };
     const Alias aliases[] = {
-        { "enzo", "ENZOCEROBULTO" }, { "enzocerobulto", "ENZOCEROBULTO" }, { "cero bulto", "ENZOCEROBULTO" },
-        { "con quien dice", "ENZOCEROBULTO" }, { "en mi cuarto", "ENZOCEROBULTO" }, { "no es tuyo", "ENZOCEROBULTO" },
-        { "neo", "NEO PISTEA" }, { "pistea", "NEO PISTEA" }, { "caviar", "NEO PISTEA" }, { "agua", "NEO PISTEA" },
-        { "listo", "NEO PISTEA" }, { "douloveme", "NEO PISTEA" }, { "dos porros", "NEO PISTEA" }, { "2 porros", "NEO PISTEA" },
+        { "ian", "1AN" }, { "peep", "PEEP SHOW" }, { "xxx", "TRIPLE X" }, { "x tentacion", "TRIPLE X" }, { "yeat", "TWIZZY" }, { "twizzy", "TWIZZY" },
+        { "brakence", "BRAKE" }, { "lithe", "LITH" }, { "esdeekid", "ES DEE" }, { "es dee", "ES DEE" }, { "bieber", "YUKON NIGHTS" }, { "yukon", "YUKON NIGHTS" },
+        { "joji", "PINK GUY" }, { "pink guy", "PINK GUY" },
         { "default", "Default" }, { "por defecto", "Default" }, { "normal", "Default" }, { "inicial", "Default" }, { "limpio", "Default" } };
 
     int moduleFromText (const juce::String& t)
@@ -667,7 +666,7 @@ OhRightVoxAudioProcessorEditor::OhRightVoxAudioProcessorEditor (OhRightVoxAudioP
     cmd.setColour (juce::TextEditor::focusedOutlineColourId, pui::white (0.6f));
     cmd.setColour (juce::TextEditor::textColourId, pui::white (0.95f));
     cmd.setColour (juce::CaretComponent::caretColourId, juce::Colours::white);
-    cmd.setTextToShowWhenEmpty (juce::String (juce::CharPointer_UTF8 ("hablale o escribí: \"poné el preset de neo\"")), pui::white (0.3f));
+    cmd.setTextToShowWhenEmpty (juce::String (juce::CharPointer_UTF8 ("hablale o escribí: \"poné el preset de joji\"")), pui::white (0.3f));
     cmd.onReturnKey = [this] { runCommand (cmd.getText()); cmd.clear(); listening = false; };
     cmd.onTextChange = [this] { lastTyped = juce::Time::currentTimeMillis(); };
     addAndMakeVisible (cmd);
@@ -789,11 +788,14 @@ void OhRightVoxAudioProcessorEditor::presetMenu()
     juce::Array<bool> fac;
     const auto names = presetNames (&fac);
     juce::PopupMenu m;
+    juce::PopupMenu artist;   // los de fábrica (menos Default) van en la carpeta (ARTIST)
     for (int i = 0; i < names.size(); ++i)
     {
-        if (i > 0 && fac[i - 1] && ! fac[i]) m.addSeparator();
+        if (fac[i] && i > 0) { artist.addItem (i + 1, names[i], true, names[i] == proc.getPresetName()); continue; }
+        if (i > 0 && fac[i - 1] && ! fac[i]) { m.addSubMenu ("(ARTIST)", artist); m.addSeparator(); }
         m.addItem (i + 1, names[i], true, names[i] == proc.getPresetName());
     }
+    if (names.size() > 0 && fac[names.size() - 1]) m.addSubMenu ("(ARTIST)", artist);
     m.addSeparator();
     m.addItem (1000, "GUARDAR PRESET...");
     if (! fac[juce::jmax (0, names.indexOf (proc.getPresetName()))] && names.contains (proc.getPresetName()))

@@ -184,7 +184,7 @@ inline Result run(const std::vector<float>& cap, double sr, float currentInGain,
 
     auto sp = std::make_unique<OhRightVoxAudioProcessor>();
     sp->prepareToPlay(sr, 512);
-    const char* baseName = style == 0 ? "Chain Nueva (AGUA)" : "LITHE";
+    const char* baseName = style == 0 ? "Chain Nueva (AGUA)" : "LITH";
     {
         const auto& fl = OhRightVoxAudioProcessor::factoryPresets();
         for (int i = 0; i < (int) fl.size(); ++i) if (juce::String(fl[(size_t) i].name) == baseName) { sp->loadFactoryPreset(i); break; }
