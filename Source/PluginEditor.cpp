@@ -814,13 +814,20 @@ void OhRightVoxAudioProcessorEditor::presetMenu()
     const auto names = presetNames (&fac);
     juce::PopupMenu m;
     juce::PopupMenu artist;   // los de fábrica (menos Default) van en la carpeta (ARTIST)
+    juce::PopupMenu backs;    // coros, dobles y adlibs van en (BACKVOCALS)
+    const juce::StringArray bvNames { "QUAD", "DOBLES" };
+    auto addFolders = [&] { m.addSubMenu ("(ARTIST)", artist); m.addSubMenu ("(BACKVOCALS)", backs); };
     for (int i = 0; i < names.size(); ++i)
     {
-        if (fac[i] && i > 0) { artist.addItem (i + 1, names[i], true, names[i] == proc.getPresetName()); continue; }
-        if (i > 0 && fac[i - 1] && ! fac[i]) { m.addSubMenu ("(ARTIST)", artist); m.addSeparator(); }
+        if (fac[i] && i > 0)
+        {
+            (bvNames.contains (names[i]) ? backs : artist).addItem (i + 1, names[i], true, names[i] == proc.getPresetName());
+            continue;
+        }
+        if (i > 0 && fac[i - 1] && ! fac[i]) { addFolders(); m.addSeparator(); }
         m.addItem (i + 1, names[i], true, names[i] == proc.getPresetName());
     }
-    if (names.size() > 0 && fac[names.size() - 1]) m.addSubMenu ("(ARTIST)", artist);
+    if (names.size() > 0 && fac[names.size() - 1]) addFolders();
     m.addSeparator();
     m.addItem (1000, "GUARDAR PRESET...");
     if (! fac[juce::jmax (0, names.indexOf (proc.getPresetName()))] && names.contains (proc.getPresetName()))
