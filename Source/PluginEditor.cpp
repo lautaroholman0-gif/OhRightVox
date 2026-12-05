@@ -220,7 +220,16 @@ void ModulePage::build (int id)
         case P::M_DEESS:
         {
             title = "DE-ESSER"; sub = juce::String (juce::CharPointer_UTF8 ("SPLIT BAND · VOZ"));
-            vu (juce::String (juce::CharPointer_UTF8 ("REDUCCIÓN DE ESES")), { "15", "10", "6", "3", "0" }, 15.0f, takeGr (proc.grDeess), 300, 70, 300, 190);
+            {   // luces tipo SSL: cada LED es un escalón de reducción
+                auto led = std::make_unique<pui::LedGr>();
+                led->title = juce::String (juce::CharPointer_UTF8 ("REDUCCIÓN DE ESES  dB"));
+                led->steps = { 1, 2, 3, 4, 5, 6, 8, 10, 12 };
+                led->setBounds (40, 80, 560, 120);
+                addAndMakeVisible (*led);
+                auto* lp = led.get();
+                extraMeters = [lp, src = takeGr (proc.grDeess)] { lp->setDb (src()); };
+                comps.push_back (std::move (led));
+            }
             knob ("deessAmount", "THRESHOLD", pct, 60, 280, 200, 220);
             knob ("deessFreq", "FREQ", { "2k", "", "", "", "12k" }, 270, 290, 170, 190);
             knob ("deessRange", "RANGE", { "2", "", "", "", "24" }, 450, 290, 170, 190);
@@ -660,7 +669,16 @@ void ModuleList::mouseUp (const juce::MouseEvent&)
 OhRightVoxAudioProcessorEditor::OhRightVoxAudioProcessorEditor (OhRightVoxAudioProcessor& p)
     : AudioProcessorEditor (&p), proc (p), ring (p), list (p)
 {
-    setSize (W, H);
+    // ventana achicable desde la esquina inferior derecha, siempre con la misma proporción
+    const float savedScale = (float) (double) proc.parameters.state.getProperty ("uiScale", 1.0);   // leer ANTES de que resized() lo pise
+    setResizable (true, true);
+    setResizeLimits (juce::roundToInt (W * 0.55f), juce::roundToInt (H * 0.55f), juce::roundToInt (W * 1.4f), juce::roundToInt (H * 1.4f));
+    if (auto* c = getConstrainer()) c->setFixedAspectRatio ((double) W / (double) H);
+    {
+        const float s0 = juce::jlimit (0.55f, 1.4f, std::isfinite (savedScale) ? savedScale : 1.0f);
+        setSize (juce::roundToInt (W * s0), juce::roundToInt (H * s0));
+    }
+    sizeReady = true;
     setWantsKeyboardFocus (false);
 
     // fondo: grano muy suave
@@ -729,6 +747,9 @@ void OhRightVoxAudioProcessorEditor::openPage (int id)
 
 void OhRightVoxAudioProcessorEditor::resized()
 {
+    if (getWidth() > 0) uiScale = juce::jlimit (0.5f, 1.5f, (float) getWidth() / (float) W);
+    if (sizeReady && std::abs ((float) (double) proc.parameters.state.getProperty ("uiScale", 1.0) - uiScale) > 0.001f)
+        proc.parameters.state.setProperty ("uiScale", uiScale, nullptr);
     list.setBounds (44, 112, 170, 600);
     if (currentPage == -1) { ring.setBounds (240, 100, 680, 560); ring.small = false; ring.centreText = "VOZ"; }
     else { ring.setBounds (1078, 18, 84, 84); ring.small = true; ring.centreText = "VOZ"; }
@@ -742,11 +763,17 @@ void OhRightVoxAudioProcessorEditor::resized()
     nextArea = { W / 2 + 160, 30, 30, 26 };
     abArea[0] = { W / 2 + 205, 30, 26, 26 };
     abArea[1] = { W / 2 + 233, 30, 26, 26 };
+    // todo lo de adentro se escala igual (la esquina para achicar queda afuera de la escala)
+    const auto tf = juce::AffineTransform::scale (uiScale);
+    for (auto* c : { (juce::Component*) &list, (juce::Component*) &ring, (juce::Component*) &talk, (juce::Component*) &cmd, (juce::Component*) &bypassBtn })
+        c->setTransform (tf);
+    if (page) page->setTransform (tf);
 }
 
 void OhRightVoxAudioProcessorEditor::paint (juce::Graphics& g)
 {
     g.fillAll (juce::Colours::black);
+    g.addTransform (juce::AffineTransform::scale (uiScale));
     g.drawImageAt (noise, 0, 0);
     // logo
     pui::text (g, "OHRIGHTVOX", 44, 58, 24.0f, 0.95f, juce::Justification::centredLeft, true, 300);
@@ -789,7 +816,7 @@ void OhRightVoxAudioProcessorEditor::paint (juce::Graphics& g)
 
 void OhRightVoxAudioProcessorEditor::mouseDown (const juce::MouseEvent& e)
 {
-    const auto pos = e.getPosition();
+    const auto pos = (e.position / juce::jmax (0.1f, uiScale)).toInt();
     if (prevArea.contains (pos)) stepPreset (-1);
     else if (nextArea.contains (pos)) stepPreset (1);
     else if (presetArea.contains (pos)) presetMenu();
@@ -872,7 +899,7 @@ void OhRightVoxAudioProcessorEditor::presetMenu()
     m.addItem (1000, "GUARDAR PRESET...");
     if (! fac[juce::jmax (0, names.indexOf (proc.getPresetName()))] && names.contains (proc.getPresetName()))
         m.addItem (1001, "BORRAR \"" + proc.getPresetName() + "\"");
-    orvShowMenu (m, juce::PopupMenu::Options().withTargetComponent (this).withTargetScreenArea (localAreaToGlobal (presetArea)),
+    orvShowMenu (m, juce::PopupMenu::Options().withTargetComponent (this).withTargetScreenArea (localAreaToGlobal (scaled (presetArea))),
                      [safe = juce::Component::SafePointer<OhRightVoxAudioProcessorEditor> (this), names] (int r)
     {
         auto* self = safe.getComponent();

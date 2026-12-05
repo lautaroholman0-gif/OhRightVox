@@ -322,30 +322,32 @@ namespace pui
         }
         void paint (juce::Graphics& g) override
         {
-            static const float steps[9] = { 1, 2, 3, 4, 6, 8, 10, 14, 20 };
+            const int ns = juce::jmax (1, (int) steps.size());
             auto b = getLocalBounds().toFloat();
             g.setColour (juce::Colour (0xff0e0f12)); g.fillRoundedRectangle (b, 6.0f);
             g.setColour (juce::Colours::white.withAlpha (0.12f)); g.drawRoundedRectangle (b.reduced (0.5f), 6.0f, 1.0f);
             auto in = b.reduced (18.0f, 14.0f);
-            const float slot = in.getWidth() / 9.0f, ledW = slot * 0.62f, ledH = juce::jmin (in.getHeight() * 0.42f, 26.0f);
-            for (int i = 0; i < 9; ++i)
+            const float slot = in.getWidth() / (float) ns, ledW = slot * 0.62f, ledH = juce::jmin (in.getHeight() * 0.42f, 26.0f);
+            for (int i = 0; i < ns && i < (int) steps.size(); ++i)
             {
                 const float x = in.getX() + slot * ((float) i + 0.5f);
-                const bool lit = value >= steps[i] - 0.05f, held = ! lit && peakHold >= steps[i] - 0.05f;
-                const auto c = i < 4 ? juce::Colour (0xff3ddc6a) : (i < 7 ? juce::Colour (0xffffc93c) : juce::Colour (0xffff3b30));
+                const float st = steps[(size_t) i]; const bool lit = value >= st - 0.05f, held = ! lit && peakHold >= st - 0.05f;
+                const auto c = i < ns * 4 / 9 ? juce::Colour (0xff3ddc6a) : (i < ns * 7 / 9 ? juce::Colour (0xffffc93c) : juce::Colour (0xffff3b30));
                 auto led = juce::Rectangle<float> (ledW, ledH).withCentre ({ x, in.getY() + ledH * 0.5f + 2.0f });
                 if (lit) { g.setColour (c.withAlpha (0.35f)); g.fillRoundedRectangle (led.expanded (5.0f), 6.0f); }
                 g.setColour (lit ? c : (held ? c.withAlpha (0.45f) : c.withAlpha (0.10f)));
                 g.fillRoundedRectangle (led, 3.0f);
                 g.setColour (juce::Colours::white.withAlpha (lit ? 0.9f : 0.45f));
                 g.setFont (juce::FontOptions (11.0f).withStyle ("Bold"));
-                g.drawText (juce::String ((int) steps[i]), juce::Rectangle<float> (slot, 14.0f).withCentre ({ x, led.getBottom() + 14.0f }), juce::Justification::centred);
+                g.drawText (juce::String ((int) steps[(size_t) i]), juce::Rectangle<float> (slot, 14.0f).withCentre ({ x, led.getBottom() + 14.0f }), juce::Justification::centred);
             }
             g.setColour (juce::Colours::white.withAlpha (0.55f));
             g.setFont (juce::FontOptions (10.0f).withStyle ("Bold"));
-            g.drawText ("GAIN REDUCTION  dB", in.withTop (in.getBottom() - 12.0f), juce::Justification::centredLeft);
+            g.drawText (title, in.withTop (in.getBottom() - 12.0f), juce::Justification::centredLeft);
             g.drawText ((value >= 0.05f ? "-" : "") + juce::String (juce::jmax (0.0f, value), 1) + " dB", in.withTop (in.getBottom() - 12.0f), juce::Justification::centredRight);
         }
+        juce::String title { "GAIN REDUCTION  dB" };
+        std::vector<float> steps { 1, 2, 3, 4, 6, 8, 10, 14, 20 };
     private:
         float value = 0.0f, peakHold = 0.0f; int holdFrames = 0;
     };
@@ -385,6 +387,12 @@ namespace pui
                 rms += band[k];
             }
             level = juce::jmax (rms / bands, level * 0.9f);
+            levelSlow += 0.04f * (level - levelSlow);
+            punch = juce::jmax (punch * 0.82f, juce::jlimit (0.0f, 1.0f, (level - levelSlow) * 5.0f));   // golpes de voz
+            float low = 0.0f; for (int k = 0; k < 10; ++k) low += band[k]; low *= 0.1f;
+            lowLvl += 0.25f * (low - lowLvl);
+            rot += 0.004f + 0.05f * level;   // gira más rápido cuando cantás
+            if (rot > 6283.0f) rot -= 6283.0f;
             t += 1.0f / 30.0f;
             repaint();
         }
@@ -407,8 +415,12 @@ namespace pui
                     const float m = std::abs (a / 3.14159265f - 1.0f);
                     const float bv = band[juce::jlimit (0, bands - 1, (int) (m * (bands - 1)))];
                     const float b = base[i];
-                    const float rad = (r0 + 16.0f * level * sc) + sc * (bv * 45.0f * std::abs (b) * 1.3f + b * (8.0f + 20.0f * bv)) + 3.0f * sc * std::sin (th[i] * 7.0f + t);
-                    const float ang = th[i] + t * 0.04f * spd[i];
+                    const float ang = th[i] + t * 0.04f * spd[i] + rot * (0.6f + 0.4f * spd[i]);
+                    const float wob = sc * (10.0f * lowLvl + 4.0f * level) * std::sin (3.0f * ang + t * 1.7f)      // se deforma con los graves
+                                    + sc * 6.0f * level * std::sin (5.0f * ang - t * 2.3f);
+                    const float burst = sc * punch * (20.0f + 70.0f * std::abs (b)) * (0.4f + 0.6f * spd[i] / 1.3f);   // explota hacia afuera en cada golpe
+                    const float rad = (r0 + 16.0f * level * sc) + sc * (bv * 45.0f * std::abs (b) * 1.3f + b * (8.0f + 20.0f * bv)) + 3.0f * sc * std::sin (th[i] * 7.0f + t)
+                                    + wob + burst;
                     const int x = (int) (cx + rad * std::cos (ang)), y = (int) (cy + rad * std::sin (ang));
                     if (x < 0 || y < 0 || x >= W || y >= H) continue;
                     auto* px = bd.getPixelPointer (x, y);
@@ -428,7 +440,7 @@ namespace pui
         std::array<float, 4096> buf {};
         static constexpr int bands = 64, numP = 26000;
         float band[bands] {};
-        float level = 0.0f, t = 0.0f;
+        float level = 0.0f, t = 0.0f, levelSlow = 0.0f, punch = 0.0f, lowLvl = 0.0f, rot = 0.0f;
         float th[numP], base[numP], spd[numP];
         juce::Image img;
     };

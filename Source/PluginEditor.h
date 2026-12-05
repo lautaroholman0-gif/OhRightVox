@@ -114,6 +114,9 @@ private:
     juce::int64 lastTyped = 0;
     juce::String lastText;
     float inLevel = -100.0f;
+    float uiScale = 1.0f;
+    bool sizeReady = false;   // ventana achicable: todo se dibuja en 1180x760 y se escala
+    juce::Rectangle<int> scaled (juce::Rectangle<int> r) const { return r.toFloat().transformedBy (juce::AffineTransform::scale (uiScale)).getSmallestIntegerContainer(); }
     juce::Image noise;
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (OhRightVoxAudioProcessorEditor)
