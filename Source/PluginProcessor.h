@@ -10,21 +10,24 @@ namespace orvdsp
     using C = juce::dsp::IIR::Coefficients<float>;
 
 
-    // Reverb tipo FDN (8 líneas de retardo + matriz Hadamard + difusión de entrada + modulación suave).
-    // Cola densa y sin "metal"; RT60, tamaño y oscuridad se ajustan por tipo.
+    // Reverb tipo FDN v2: 16 líneas + matriz Hadamard + difusores dentro del lazo (cola muy densa, sin "metal"),
+    // modulación lenta por línea (chorus en la cola, estilo plate/hall de estudio) y decaimiento en dos bandas:
+    // los graves pueden durar menos que los agudos (BASS MULT) para que la cola no embarre la voz.
     struct Fdn
     {
-        static constexpr int N = 8;
+        static constexpr int N = 16;
         static constexpr int AP = 4;
         double sr = 44100.0;
-        std::vector<float> line[N];
-        int wr[N] {};
-        float lenSm[N] {}, lenTg[N] {}, lp[N] {}, ph[N] {}, phInc[N] {};
+        std::vector<float> line[N], lap[N];
+        int wr[N] {}, lapW[N] {}, lapLen[N] {};
+        float lenSm[N] {}, lenTg[N] {}, lp[N] {}, lo[N] {}, ph[N] {}, phInc[N] {}, gHi[N] {}, gLo[N] {};
         std::vector<float> ap[2][AP];
         int apW[2][AP] {}, apLen[2][AP] {};
-        float gain = 0.8f, dampA = 0.3f, modDepth = 0.0f, apG = 0.6f;
-        static constexpr float baseMs[N] = { 29.7f, 37.1f, 41.1f, 43.7f, 53.1f, 59.3f, 67.7f, 73.9f };
+        float dampA = 0.3f, loA = 0.03f, modDepth = 0.0f, apG = 0.6f, lapG = 0.5f;
+        static constexpr float baseMs[N] = { 23.1f, 26.9f, 29.7f, 33.1f, 37.1f, 41.1f, 43.7f, 47.9f,
+                                             53.1f, 57.7f, 61.3f, 67.7f, 71.3f, 77.9f, 83.3f, 89.9f };
         static constexpr int apBase[AP] = { 142, 107, 379, 277 };
+        static constexpr float lapMs[N] = { 3.1f, 4.3f, 5.3f, 3.7f, 6.1f, 4.7f, 5.9f, 3.3f, 6.7f, 4.1f, 5.1f, 7.3f, 3.9f, 6.3f, 4.9f, 5.7f };
 
         void prepare (double sampleRate)
         {
@@ -33,10 +36,13 @@ namespace orvdsp
             for (int i = 0; i < N; ++i)
             {
                 line[i].assign ((size_t) (baseMs[i] * 2.4f * m + 64.0f), 0.0f);
-                wr[i] = 0; lp[i] = 0.0f;
-                ph[i] = 0.7f * (float) i;
-                phInc[i] = juce::MathConstants<float>::twoPi * (0.11f + 0.037f * (float) i) / (float) sr;
+                lapLen[i] = juce::jmax (2, (int) (lapMs[i] * m));
+                lap[i].assign ((size_t) lapLen[i] + 1, 0.0f);
+                wr[i] = 0; lapW[i] = 0; lp[i] = 0.0f; lo[i] = 0.0f;
+                ph[i] = 0.39f * (float) i;
+                phInc[i] = juce::MathConstants<float>::twoPi * (0.09f + 0.031f * (float) i) / (float) sr;
                 lenSm[i] = lenTg[i] = baseMs[i] * m;
+                gHi[i] = gLo[i] = 0.8f;
             }
             for (int c = 0; c < 2; ++c)
                 for (int k = 0; k < AP; ++k)
@@ -45,23 +51,30 @@ namespace orvdsp
                     ap[c][k].assign ((size_t) apLen[c][k] + 1, 0.0f);
                     apW[c][k] = 0;
                 }
+            loA = 1.0f - std::exp (-juce::MathConstants<float>::twoPi * 300.0f / (float) sr);
         }
         void reset()
         {
-            for (int i = 0; i < N; ++i) { std::fill (line[i].begin(), line[i].end(), 0.0f); lp[i] = 0.0f; }
+            for (int i = 0; i < N; ++i) { std::fill (line[i].begin(), line[i].end(), 0.0f); std::fill (lap[i].begin(), lap[i].end(), 0.0f); lp[i] = lo[i] = 0.0f; }
             for (auto& a : ap) for (auto& v : a) std::fill (v.begin(), v.end(), 0.0f);
         }
-        // scale: tamaño (0.5..2.2), rt60 en segundos, dampHz: corte de los agudos en la cola
-        void set (float scale, float rt60, float dampHz, float modMs, float diffusion)
+        // scale: tamaño (0.5..2.2), rt60 en segundos, dampHz: corte de los agudos en la cola, bassMult: duración de los graves (x rt60)
+        void set (float scale, float rt60, float dampHz, float modMs, float diffusion, float bassMult = 1.0f)
         {
             const float m = (float) (sr * 0.001);
-            float meanLen = 0.0f;
-            for (int i = 0; i < N; ++i) { lenTg[i] = baseMs[i] * scale * m; meanLen += lenTg[i]; }
-            meanLen /= (float) N;
-            gain = std::pow (10.0f, -3.0f * meanLen / ((float) sr * juce::jmax (0.05f, rt60)));
+            rt60 = juce::jmax (0.05f, rt60);
+            const float rtLo = juce::jmax (0.05f, rt60 * juce::jlimit (0.3f, 1.5f, bassMult));
+            for (int i = 0; i < N; ++i)
+            {
+                lenTg[i] = baseMs[i] * scale * m;
+                const float len = lenTg[i] + lapMs[i] * m;   // el difusor también suma recorrido
+                gHi[i] = std::pow (10.0f, -3.0f * len / ((float) sr * rt60));
+                gLo[i] = juce::jmin (0.9995f, std::pow (10.0f, -3.0f * len / ((float) sr * rtLo)));
+            }
             dampA = 1.0f - std::exp (-juce::MathConstants<float>::twoPi * juce::jmin (dampHz, (float) (0.45 * sr)) / (float) sr);
             modDepth = modMs * m;
             apG = diffusion;
+            lapG = 0.35f + 0.3f * juce::jlimit (0.0f, 1.0f, diffusion);
         }
         float readLine (int i, float d) const
         {
@@ -84,6 +97,16 @@ namespace orvdsp
             if (++apW[c][k] >= sz) apW[c][k] = 0;
             return d + apG * v;
         }
+        float loopAllpass (int i, float x)
+        {
+            auto& b = lap[i]; const int sz = (int) b.size();
+            const int rd = (lapW[i] + sz - lapLen[i]) % sz;
+            const float d = b[(size_t) rd];
+            const float v = x - lapG * d;
+            b[(size_t) lapW[i]] = v;
+            if (++lapW[i] >= sz) lapW[i] = 0;
+            return d + lapG * v;
+        }
         void process (float inL, float inR, float& outL, float& outR)
         {
             float dl = inL, dr = inR;
@@ -94,15 +117,16 @@ namespace orvdsp
                 lenSm[i] += 0.0004f * (lenTg[i] - lenSm[i]);
                 ph[i] += phInc[i]; if (ph[i] > juce::MathConstants<float>::twoPi) ph[i] -= juce::MathConstants<float>::twoPi;
                 const float d = juce::jmax (4.0f, lenSm[i] + modDepth * std::sin (ph[i]));
-                float v = readLine (i, d);
-                lp[i] += dampA * (v - lp[i]);
-                y[i] = lp[i] * gain;
+                float v = loopAllpass (i, readLine (i, d));
+                lp[i] += dampA * (v - lp[i]);              // agudos que se apagan
+                lo[i] += loA * (lp[i] - lo[i]);            // separación graves / resto
+                y[i] = lo[i] * gLo[i] + (lp[i] - lo[i]) * gHi[i];
             }
-            // Hadamard 8x8 (rápida)
+            // Hadamard 16x16 (rápida)
             for (int h = 1; h < N; h <<= 1)
                 for (int a = 0; a < N; a += h << 1)
                     for (int b = a; b < a + h; ++b) { const float u = y[b], w = y[b + h]; y[b] = u + w; y[b + h] = u - w; }
-            const float sc = 0.35355339f;
+            const float sc = 0.25f;
             float oL = 0.0f, oR = 0.0f;
             for (int i = 0; i < N; ++i)
             {
@@ -112,9 +136,10 @@ namespace orvdsp
                 w = juce::jlimit (-4.0f, 4.0f, w);   // protección: la cola nunca puede crecer sin control
                 line[i][(size_t) wr[i]] = w;
                 if (++wr[i] >= (int) line[i].size()) wr[i] = 0;
-                if (i % 2 == 0) oL += w; else oR += w;
+                const float sg = (i & 2) ? -1.0f : 1.0f;    // signos alternados: más ancho y sin coloración
+                if (i % 2 == 0) oL += sg * w; else oR += sg * w;
             }
-            outL = oL * 0.35f; outR = oR * 0.35f;
+            outL = oL * 0.25f; outR = oR * 0.25f;
         }
     };
 
@@ -319,17 +344,17 @@ public:
     void processChainOnly(juce::AudioBuffer<float>& stage, int numCh, int numSamples, const int* chain, int len);
     const bool isCopy;
     // reverb: carácter de cada tipo (rt60 min/max en segundos, tamaño, damping, difusión, modulación, filtros, ancho, ganancia)
-    struct RevType { float rtMin, rtMax, scMin, scMax, damp, diff, modMs, hp, lp, width, gain; };
+    struct RevType { float rtMin, rtMax, scMin, scMax, damp, diff, modMs, hp, lp, width, gain, bassMult; };
     static const RevType& revType (int i)
     {
         static const RevType types[7] = {
-            { 0.8f, 4.5f, 0.8f, 1.4f, 9500.0f, 0.65f, 0.35f, 150.0f, 14000.0f, 1.0f, 1.0f },   // Plate: brillante y densa
-            { 1.5f, 9.0f, 1.2f, 2.2f, 5500.0f, 0.70f, 0.50f, 100.0f,  9000.0f, 1.0f, 0.9f },   // Hall: enorme, cola larga
-            { 0.25f, 1.3f, 0.5f, 0.9f, 4500.0f, 0.50f, 0.15f, 120.0f,  7000.0f, 0.7f, 1.1f },  // Room: chica y cálida
-            { 0.12f, 0.6f, 0.5f, 0.75f, 7000.0f, 0.45f, 0.10f, 250.0f, 12000.0f, 1.0f, 1.2f },  // Ambience: reflexiones cortas
-            { 1.0f, 8.0f, 1.5f, 2.2f, 3800.0f, 0.78f, 1.10f, 180.0f,  7500.0f, 1.0f, 0.95f },  // Concert Hall: oscura, ataque lento y con chorus
-            { 1.0f, 8.0f, 1.3f, 2.1f, 9500.0f, 0.72f, 1.00f, 160.0f, 13000.0f, 1.0f, 0.9f },   // Bright Hall: brillante y con chorus
-            { 0.5f, 4.0f, 0.8f, 1.4f, 6000.0f, 0.80f, 0.45f, 120.0f,  9000.0f, 0.9f, 1.0f } };  // Chamber: densa y pareja
+            { 0.8f, 4.5f, 0.8f, 1.4f, 9500.0f, 0.70f, 0.40f, 150.0f, 14000.0f, 1.0f, 1.88f, 0.9f },   // Plate: brillante y densa
+            { 1.5f, 9.0f, 1.2f, 2.2f, 5500.0f, 0.72f, 0.55f, 100.0f,  9000.0f, 1.0f, 1.48f, 0.8f },   // Hall: enorme, cola larga
+            { 0.25f, 1.3f, 0.5f, 0.9f, 4500.0f, 0.55f, 0.15f, 120.0f,  7000.0f, 0.7f, 2.79f, 1.0f },  // Room: chica y cálida
+            { 0.12f, 0.6f, 0.5f, 0.75f, 7000.0f, 0.50f, 0.10f, 250.0f, 12000.0f, 1.0f, 4.6f, 1.0f },  // Ambience: reflexiones cortas
+            { 1.0f, 8.0f, 1.5f, 2.2f, 3800.0f, 0.78f, 1.10f, 180.0f,  7500.0f, 1.0f, 1.94f, 0.6f },  // Concert Hall: oscura, ataque lento y con chorus
+            { 1.0f, 8.0f, 1.3f, 2.1f, 9500.0f, 0.74f, 1.00f, 160.0f, 13000.0f, 1.0f, 1.69f, 0.7f },   // Bright Hall: brillante y con chorus
+            { 0.5f, 4.0f, 0.8f, 1.4f, 6000.0f, 0.80f, 0.45f, 120.0f,  9000.0f, 0.9f, 2.07f, 0.9f } };  // Chamber: densa y pareja
         return types[juce::jlimit (0, 6, i)];
     }
     static float reverbSeconds (int type, float decay01) { const auto& t = revType (type); return t.rtMin * std::pow (t.rtMax / t.rtMin, juce::jlimit (0.0f, 1.0f, decay01)); }
