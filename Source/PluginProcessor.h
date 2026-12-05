@@ -318,6 +318,21 @@ public:
     OhRightVoxAudioProcessor* copyEngine(int copyIdx) { return copyIdx >= 1 && copyIdx <= numCopies ? copies[(size_t) (copyIdx - 1)].get() : this; }
     void processChainOnly(juce::AudioBuffer<float>& stage, int numCh, int numSamples, const int* chain, int len);
     const bool isCopy;
+    // reverb: carácter de cada tipo (rt60 min/max en segundos, tamaño, damping, difusión, modulación, filtros, ancho, ganancia)
+    struct RevType { float rtMin, rtMax, scMin, scMax, damp, diff, modMs, hp, lp, width, gain; };
+    static const RevType& revType (int i)
+    {
+        static const RevType types[7] = {
+            { 0.8f, 4.5f, 0.8f, 1.4f, 9500.0f, 0.65f, 0.35f, 150.0f, 14000.0f, 1.0f, 1.0f },   // Plate: brillante y densa
+            { 1.5f, 9.0f, 1.2f, 2.2f, 5500.0f, 0.70f, 0.50f, 100.0f,  9000.0f, 1.0f, 0.9f },   // Hall: enorme, cola larga
+            { 0.25f, 1.3f, 0.5f, 0.9f, 4500.0f, 0.50f, 0.15f, 120.0f,  7000.0f, 0.7f, 1.1f },  // Room: chica y cálida
+            { 0.12f, 0.6f, 0.5f, 0.75f, 7000.0f, 0.45f, 0.10f, 250.0f, 12000.0f, 1.0f, 1.2f },  // Ambience: reflexiones cortas
+            { 1.0f, 8.0f, 1.5f, 2.2f, 3800.0f, 0.78f, 1.10f, 180.0f,  7500.0f, 1.0f, 0.95f },  // Concert Hall: oscura, ataque lento y con chorus
+            { 1.0f, 8.0f, 1.3f, 2.1f, 9500.0f, 0.72f, 1.00f, 160.0f, 13000.0f, 1.0f, 0.9f },   // Bright Hall: brillante y con chorus
+            { 0.5f, 4.0f, 0.8f, 1.4f, 6000.0f, 0.80f, 0.45f, 120.0f,  9000.0f, 0.9f, 1.0f } };  // Chamber: densa y pareja
+        return types[juce::jlimit (0, 6, i)];
+    }
+    static float reverbSeconds (int type, float decay01) { const auto& t = revType (type); return t.rtMin * std::pow (t.rtMax / t.rtMin, juce::jlimit (0.0f, 1.0f, decay01)); }
     static juce::String chainName (int id) { return juce::String (moduleName (id % 100)) + (id >= 100 ? " " + juce::String (id / 100 + 1) : juce::String()); }
     // el parámetro de encendido de un elemento de la cadena (sea del motor principal o de una copia)
     juce::RangedAudioParameter* chainOnParam (int id) { const char* op = moduleOnParam (id % 100); auto* e = copyEngine (id / 100); return (op != nullptr && e != nullptr) ? e->parameters.getParameter (op) : nullptr; }
@@ -487,6 +502,8 @@ private:
     float duckEnv = 0.0f, duckGain = 1.0f;
 
     // SFX (doubler / chorus / widener / tape sat)
+    std::vector<float> stackBuf; int stackSize = 0, stackWrite = 0;   // STACK
+    float stackPh[6] = {}, stackHp[2] = {}, stackMixSm = 0.0f;
     std::vector<float> sfxBuf[12];          // izquierda, derecha y centro (suma)
     int sfxSize = 0, sfxWrite = 0;
     float sfxPh[4] = { 0.0f, 1.7f, 3.1f, 4.4f };
@@ -509,6 +526,8 @@ private:
     Filter soloF[2];
     float soloCache[3] = { -2.0f, 0.0f, 0.0f };
     Filter deessBand[2];
+    Filter boxyBand[2], harshBand[2];      // de-esser: CAJA y FILO
+    float dynEnv[3] = {}, dynState[2] = {};
     float deessCache = -1.0f, deessEnv = 0.0f, deessState = 0.0f;
 
     // EQ tipo Pultec (al final de la cadena)

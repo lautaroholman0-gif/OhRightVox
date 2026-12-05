@@ -64,6 +64,10 @@ namespace
         if (l == "c76atk") return num (v * 1000.0f) + juce::String (juce::CharPointer_UTF8 (" \xc2\xb5s"));
         if (l == "c76rel" || l == "delaytime" || l == "reverbpre" || l == "gaterel" || l == "gateatk") return num (v) + " ms";
         if (l == "busrel") return num (v) + " s";
+        if (l == "stackdetune") return num (v) + " ct";
+        if (l == "stacktime") return num (v) + " ms";
+        if (l == "stacklow") return v >= 1000.0f ? juce::String (v / 1000.0f, 1) + " kHz" : juce::String (juce::roundToInt (v)) + " Hz";
+        if (l == "stackwidth") return juce::String (juce::roundToInt (v)) + " %";
         if (l == "busratio") return v >= 19.9f ? juce::String (juce::CharPointer_UTF8 ("\xe2\x88\x9e:1")) : num (v) + ":1";
         if (l.contains ("gain") || l == "output" || l.endsWith ("out") || l.endsWith ("thr") || l == "prehf" || l == "premid" || l == "prelf"
             || l == "bushf" || l == "bushmf" || l == "buslmf" || l == "buslf" || l == "airtrim" || l == "vtin" || l.endsWith ("g"))
@@ -85,6 +89,11 @@ pui::PKnob& ModulePage::knob (const char* id, const juce::String& label, juce::S
     sas.push_back (std::make_unique<SA> (proc.parameters, id, *k));
     if (auto* prm = proc.parameters.getParameter (id))
         k->valueText = [prm, sid = juce::String (id)] (double) { return valueTextFor (prm, sid); };
+    if (juce::String (id) == "reverbDecay")   // el decay se muestra en segundos reales (depende del tipo)
+        if (auto* prm = proc.parameters.getParameter (id))
+            k->valueText = [prm, &p = proc] (double) {
+                const int ty = juce::roundToInt (p.parameters.getRawParameterValue ("reverbType")->load());
+                return juce::String (OhRightVoxAudioProcessor::reverbSeconds (ty, prm->convertFrom0to1 (prm->getValue())), 2) + " s"; };
     auto& ref = *k;
     comps.push_back (std::move (k));
     return ref;
@@ -135,7 +144,7 @@ void ModulePage::build (int id)
     const juce::StringArray pm12 { "-12", "", "-6", "", "0", "", "+6", "", "+12" };
     const juce::StringArray pct { "0", "", "", "", "50", "", "", "", "100" };
 
-    if (const char* on = (id >= 0 && id < P::M_COUNT) ? P::moduleOnParam (id) : (id == 20 ? "reverbOn" : id == 21 ? "delayOn" : id == 22 ? "sfxOn" : nullptr))
+    if (const char* on = (id >= 0 && id < P::M_COUNT) ? P::moduleOnParam (id) : (id == 20 ? "reverbOn" : id == 21 ? "delayOn" : id == 22 ? "sfxOn" : id == 23 ? "stackOn" : nullptr))
         toggle (on, "ON", 800, 18, 70, 24);
 
     switch (id)
@@ -214,6 +223,8 @@ void ModulePage::build (int id)
             knob ("deessAmount", "THRESHOLD", pct, 60, 280, 200, 220);
             knob ("deessFreq", "FREQ", { "2k", "", "", "", "12k" }, 270, 290, 170, 190);
             knob ("deessRange", "RANGE", { "2", "", "", "", "24" }, 450, 290, 170, 190);
+            knob ("deessBoxy", "CAJA", pct, 630, 60, 120, 150);
+            knob ("deessHarsh", "FILO", pct, 760, 60, 120, 150);
             choice ("deessWide", { "SPLIT", "WIDE" }, 640, 320, 200, 28);
             {
                 auto b = std::make_unique<pui::PButton> ("ESCUCHAR ESES");
@@ -355,10 +366,10 @@ void ModulePage::build (int id)
 
         case 20:
             title = "REVERB"; sub = juce::String (juce::CharPointer_UTF8 ("RETURN · FDN"));
-            choice ("reverbType", { "PLATE", "HALL", "ROOM", "AMBIENCE" }, 30, 80, 480, 28);
+            choice ("reverbType", { "PLATE", "HALL", "ROOM", "AMBIENCE", "CONCERT", "BRIGHT", "CHAMBER" }, 30, 80, 840, 28);
             knob ("reverbMix", "MIX", pct, 20, 140, 200, 220);
             knob ("reverbSize", "SIZE", pct, 240, 140, 170, 190);
-            knob ("reverbDecay", "DECAY", pct, 430, 140, 170, 190);
+            knob ("reverbDecay", "TIEMPO", { "CORTO", "", "", "", "LARGO" }, 430, 140, 170, 190);
             knob ("reverbPre", "PRE-DELAY", { "0", "", "", "", "250" }, 620, 140, 170, 190);
             knob ("reverbLow", "LOW CUT", { "20", "", "", "", "2k" }, 240, 360, 140, 160);
             knob ("reverbHigh", "HIGH CUT", { "500", "", "", "", "20k" }, 400, 360, 140, 160);
@@ -377,6 +388,7 @@ void ModulePage::build (int id)
             knob ("delayLow", "LOW CUT", { "20", "", "", "", "2k" }, 240, 360, 140, 160);
             knob ("delayHigh", "HIGH CUT", { "500", "", "", "", "20k" }, 400, 360, 140, 160);
             knob ("delayDuck", "DUCK", pct, 560, 360, 140, 160);
+            knob ("delayDrive", "DRIVE", pct, 720, 360, 140, 160);
             knob ("delayTimeR", "TIME R", { "20", "", "", "", "1000" }, 20, 380, 100, 130);
             knob ("delayDivR", "NOTE R", { "1/1", "", "", "", "1/4", "", "", "1/8", "", "", "1/16", "", "", "1/32" }, 120, 380, 100, 130, true);
             break;
@@ -389,6 +401,16 @@ void ModulePage::build (int id)
             for (int i = 0; i < 8; ++i) toggle (ids[i], nm[i], 10 + i * 110, 80, 100, 26);
             break;
         }
+
+        case 23:
+            title = "STACK"; sub = juce::String (juce::CharPointer_UTF8 ("VOCES DOBLADAS · ANCHO"));
+            choice ("stackVoices", { "2 VOCES", "4 VOCES", "6 VOCES" }, 30, 80, 420, 28);
+            knob ("stackWidth", "ANCHO", pct, 60, 140, 220, 240);
+            knob ("stackMix", "MIX", pct, 330, 140, 220, 240);
+            knob ("stackDetune", "DESAFINAR", { "0", "", "", "", "25" }, 590, 150, 120, 140);
+            knob ("stackTime", "TIEMPO", { "0", "", "", "", "30" }, 590, 310, 120, 140);
+            knob ("stackLow", "LOW CUT", { "20", "", "", "", "1k" }, 720, 230, 120, 140);
+            break;
 
         default: break;
     }
@@ -519,9 +541,9 @@ void ModuleList::paint (juce::Graphics& g)
         pui::text (g, "+ AGREGAR", 28, 24.0f + chain.size() * rowH + 16.0f, 10.0f, 0.45f, juce::Justification::centredLeft, false, 120);
     const int fy = 24 + (chain.size() + 1) * rowH + 22;
     pui::text (g, "FX", 0, (float) fy, 9.0f, 0.4f, juce::Justification::centredLeft, false, 100);
-    const char* fx[3] = { "REVERB", "DELAY", "DOUBLER" };
-    const char* fxOn[3] = { "reverbOn", "delayOn", "sfxOn" };
-    for (int k = 0; k < 3; ++k)
+    const char* fx[4] = { "REVERB", "DELAY", "DOUBLER", "STACK" };
+    const char* fxOn[4] = { "reverbOn", "delayOn", "sfxOn", "stackOn" };
+    for (int k = 0; k < 4; ++k)
     {
         const float y = (float) fxRowY (k, chain.size()) + 14.0f;
         const bool sel = selected == fxIds[k];
@@ -591,14 +613,14 @@ void ModuleList::mouseDown (const juce::MouseEvent& e)
         });
         return;
     }
-    for (int k = 0; k < 3; ++k)
+    for (int k = 0; k < 4; ++k)
     {
         const int y = fxRowY (k, chain.size());
         if (e.position.y >= y && e.position.y < y + 22)
         {
             if (e.position.x < 16.0f)
             {
-                const char* fxOn[3] = { "reverbOn", "delayOn", "sfxOn" };
+                const char* fxOn[4] = { "reverbOn", "delayOn", "sfxOn", "stackOn" };
                 if (auto* prm = proc.parameters.getParameter (fxOn[k])) prm->setValueNotifyingHost (prm->getValue() > 0.5f ? 0.0f : 1.0f);
                 repaint(); return;
             }

@@ -64,7 +64,7 @@ public:
     void mouseDrag (const juce::MouseEvent&) override;
     void mouseUp (const juce::MouseEvent&) override;
     static constexpr int rowH = 24;
-    static constexpr int fxIds[3] = { 20, 21, 22 };
+    static constexpr int fxIds[4] = { 20, 21, 22, 23 };
 private:
     OhRightVoxAudioProcessor& proc;
     int dragFrom = -1, dragTo = -1;
