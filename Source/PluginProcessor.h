@@ -382,6 +382,12 @@ public:
     void loadFactoryPreset(int index);
     juce::String getPresetName() const;
     void setPresetName(const juce::String& name);
+    // favoritos (se guardan en un archivo al lado de los presets del usuario)
+    juce::StringArray getFavorites() const;
+    void toggleFavorite(const juce::String& name);
+    // A/B: dos memorias de ajustes para comparar
+    void switchAB(int to);
+    int abCurrent() const { return abCur; }
     static juce::AudioProcessorValueTreeState::ParameterLayout createParameterLayout(bool withCopyParams = true);
     static bool isCopyableParam(const juce::String& id);
 
@@ -504,15 +510,17 @@ private:
     // SFX (doubler / chorus / widener / tape sat)
     std::vector<float> stackBuf; int stackSize = 0, stackWrite = 0;   // STACK
     float stackPh[6] = {}, stackHp[2] = {}, stackMixSm = 0.0f;
-    std::vector<float> sfxBuf[12];          // izquierda, derecha y centro (suma)
+    juce::ValueTree abSlot[2]; int abCur = 0;
+    std::vector<float> sfxBuf[18];          // izquierda, derecha y centro (suma)
     int sfxSize = 0, sfxWrite = 0;
     float sfxPh[4] = { 0.0f, 1.7f, 3.1f, 4.4f };
     float sfxWn[3] = { 0.0f, 0.0f, 0.0f }, sfxDblLp[2] = { 0.0f, 0.0f };   // deriva lenta al azar (doubler/chorus más naturales)
     juce::uint32 sfxSeed = 12345u;
     orvdsp::AdaaTanh adaaDly[2];
-    float sfxLp[4][2] = {};
+    float sfxLp[6][2] = {};
+    float flFb[2] = {}, flPh = 0.0f, pitchPh = 0.0f;   // FLANGER y PITCH
     float tapeLp[2] = { 0.0f, 0.0f };
-    float sfxLp2[4][2] = {}, sfxHp[4][2] = {};   // filtros del tono de las voces agregadas
+    float sfxLp2[6][2] = {}, sfxHp[6][2] = {};   // filtros del tono de las voces agregadas
     float radioHp[2][2] = {}, radioLp[2][3] = {};   // filtros del efecto radio
     float lofiHold[2] = { 0.0f, 0.0f };  int lofiCount = 0;
 

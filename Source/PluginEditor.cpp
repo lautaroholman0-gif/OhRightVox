@@ -64,6 +64,7 @@ namespace
         if (l == "c76atk") return num (v * 1000.0f) + juce::String (juce::CharPointer_UTF8 (" \xc2\xb5s"));
         if (l == "c76rel" || l == "delaytime" || l == "reverbpre" || l == "gaterel" || l == "gateatk") return num (v) + " ms";
         if (l == "busrel") return num (v) + " s";
+        if (l == "sfxpitchsemi") { const int st = juce::roundToInt (v); return st == -12 ? juce::String ("-1 OCT") : st == 12 ? juce::String ("+1 OCT") : (st > 0 ? "+" : "") + juce::String (st) + " st"; }
         if (l == "stackdetune") return num (v) + " ct";
         if (l == "stacktime") return num (v) + " ms";
         if (l == "stacklow") return v >= 1000.0f ? juce::String (v / 1000.0f, 1) + " kHz" : juce::String (juce::roundToInt (v)) + " Hz";
@@ -396,9 +397,9 @@ void ModulePage::build (int id)
         case 22:
         {
             title = "DOUBLER"; sub = "CAPAS DE VOZ";
-            const char* ids[8] = { "sfxDry", "sfxDouble", "sfxChorus", "sfxWide", "sfxSlap", "sfxLofi", "sfxRadio", "sfxTape" };
-            const char* nm[8]  = { "ORIGINAL", "DOUBLE", "CHORUS", "WIDE", "SLAP", "LO-FI", "RADIO", "TAPE" };
-            for (int i = 0; i < 8; ++i) toggle (ids[i], nm[i], 10 + i * 110, 80, 100, 26);
+            const char* ids[10] = { "sfxDry", "sfxDouble", "sfxChorus", "sfxFlange", "sfxWide", "sfxSlap", "sfxPitch", "sfxLofi", "sfxRadio", "sfxTape" };
+            const char* nm[10]  = { "ORIGINAL", "DOUBLE", "CHORUS", "FLANGER", "WIDE", "SLAP", "PITCH", "LO-FI", "RADIO", "TAPE" };
+            for (int i = 0; i < 10; ++i) toggle (ids[i], nm[i], 8 + i * 88, 80, 82, 26);
             break;
         }
 
@@ -417,12 +418,13 @@ void ModulePage::build (int id)
 
     if (id == 22)
     {   // las perillas de MIX de cada capa (ids con "Mix")
-        static const char* mixIds[7] = { "sfxDoubleMix", "sfxChorusMix", "sfxWideMix", "sfxSlapMix", "sfxLofiMix", "sfxRadioMix", "sfxTapeMix" };
-        static const char* nm[7] = { "DOUBLE", "CHORUS", "WIDE", "SLAP", "LO-FI", "RADIO", "TAPE" };
-        for (int i = 0; i < 7; ++i) knob (mixIds[i], nm[i], { "0", "", "", "", "100" }, 120 + i * 110, 130, 110, 140);
-        knob ("sfxP2", "WIDTH", { "0", "", "", "", "100" }, 200, 320, 150, 170);
-        knob ("sfxP3", "MOTION", { "0", "", "", "", "100" }, 380, 320, 150, 170);
-        knob ("sfxTone", "TONE", { "DARK", "", "", "", "BRIGHT" }, 560, 320, 150, 170);
+        static const char* mixIds[9] = { "sfxDoubleMix", "sfxChorusMix", "sfxFlangeMix", "sfxWideMix", "sfxSlapMix", "sfxPitchMix", "sfxLofiMix", "sfxRadioMix", "sfxTapeMix" };
+        static const char* nm[9] = { "DOUBLE", "CHORUS", "FLANGER", "WIDE", "SLAP", "PITCH", "LO-FI", "RADIO", "TAPE" };
+        for (int i = 0; i < 9; ++i) knob (mixIds[i], nm[i], { "0", "", "", "", "100" }, 96 + i * 88, 130, 88, 130);
+        knob ("sfxP2", "WIDTH", { "0", "", "", "", "100" }, 110, 320, 150, 170);
+        knob ("sfxP3", "MOTION", { "0", "", "", "", "100" }, 290, 320, 150, 170);
+        knob ("sfxTone", "TONE", { "DARK", "", "", "", "BRIGHT" }, 470, 320, 150, 170);
+        knob ("sfxPitchSemi", "SEMITONOS", { "-12", "", "", "", "0", "", "", "", "+12" }, 650, 320, 150, 170);
     }
 }
 
@@ -738,6 +740,8 @@ void OhRightVoxAudioProcessorEditor::resized()
     presetArea = { W / 2 - 160, 30, 320, 26 };
     prevArea = { W / 2 - 190, 30, 30, 26 };
     nextArea = { W / 2 + 160, 30, 30, 26 };
+    abArea[0] = { W / 2 + 205, 30, 26, 26 };
+    abArea[1] = { W / 2 + 233, 30, 26, 26 };
 }
 
 void OhRightVoxAudioProcessorEditor::paint (juce::Graphics& g)
@@ -752,6 +756,15 @@ void OhRightVoxAudioProcessorEditor::paint (juce::Graphics& g)
     pui::text (g, juce::String (juce::CharPointer_UTF8 ("◂")), (float) prevArea.getCentreX(), 48, 12.0f, 0.7f);
     pui::text (g, juce::String (juce::CharPointer_UTF8 ("▸")), (float) nextArea.getCentreX(), 48, 12.0f, 0.7f);
     pui::text (g, juce::String (juce::CharPointer_UTF8 ("PRESET · ")) + name.toUpperCase(), (float) presetArea.getCentreX(), 48, 12.0f, 0.9f, juce::Justification::centred, true, 320);
+    // A/B
+    for (int k = 0; k < 2; ++k)
+    {
+        const bool on = proc.abCurrent() == k;
+        g.setColour (pui::white (on ? 0.9f : 0.3f));
+        g.drawRect (abArea[k].toFloat().reduced (2.0f), 1.0f);
+        if (on) { g.setColour (pui::white (0.12f)); g.fillRect (abArea[k].reduced (3)); }
+        pui::text (g, k == 0 ? "A" : "B", (float) abArea[k].getCentreX(), 48, 11.0f, on ? 0.95f : 0.45f);
+    }
     // entrada
     pui::text (g, juce::String (juce::CharPointer_UTF8 ("● IN  ")) + (inLevel < -90.0f ? juce::String (juce::String (juce::CharPointer_UTF8 ("-∞"))) : juce::String (inLevel, 1)) + " dB", (float) (currentPage == -1 ? W - 44 : W - 120), 46, 10.0f, 0.55f, juce::Justification::centredRight, false, 220);
     // IA: escucha / respuesta (solo cuando le hablás)
@@ -780,6 +793,12 @@ void OhRightVoxAudioProcessorEditor::mouseDown (const juce::MouseEvent& e)
     if (prevArea.contains (pos)) stepPreset (-1);
     else if (nextArea.contains (pos)) stepPreset (1);
     else if (presetArea.contains (pos)) presetMenu();
+    else if (abArea[0].contains (pos) || abArea[1].contains (pos))
+    {
+        proc.switchAB (abArea[0].contains (pos) ? 0 : 1);
+        openPage (currentPage);
+        repaint();
+    }
     else if (logoArea.contains (pos)) openPage (-1);
 }
 
@@ -813,21 +832,42 @@ void OhRightVoxAudioProcessorEditor::presetMenu()
     juce::Array<bool> fac;
     const auto names = presetNames (&fac);
     juce::PopupMenu m;
-    juce::PopupMenu artist;   // los de fábrica (menos Default) van en la carpeta (ARTIST)
-    juce::PopupMenu backs;    // coros, dobles y adlibs van en (BACKVOCALS)
-    const juce::StringArray bvNames { "QUAD", "DOBLES" };
-    auto addFolders = [&] { m.addSubMenu ("(ARTIST)", artist); m.addSubMenu ("(BACKVOCALS)", backs); };
+    // carpetas: (FAVORITOS) arriba, (ARTIST) dividido por estilo y (BACKVOCALS) para coros, dobles y adlibs
+    const juce::StringArray bvNames { "QUAD", "DOBLES", "ADLIB GRAVE", "ADLIB TELEFONO", "ADLIB GRITO", "SUSURRO" };
+    const juce::StringArray trapNames { "1AN", "PEEP SHOW", "TRIPLE X", "TWIZZY", "ES DEE", "D3KO", "VAMP", "X MAN", "NO STYLIST", "XO TOUR",
+                                        "LOVE SCARS", "999", "CACTUS", "6 GOD", "VULTURES", "GLOCK", "CALI", "SHINE", "BASED", "CAMO", "2093",
+                                        "ABSTRACT", "CRYBABY", "CLEAN VERSE" };
+    const juce::StringArray rnbNames { "YUKON NIGHTS", "PINK GUY", "TIMELESS", "MILLION", "NIGHTS LIKE THIS", "TWENTIES", "ACT II", "DAISIES",
+                                       "DREAM POLICE", "WAY", "STAY", "GOLDEN HOUR", "STICK SEASON" };
+    const auto favs = proc.getFavorites();
+    juce::PopupMenu favM, trap, rnb, alt, backs;
+    auto addFolders = [&]
+    {
+        if (favM.getNumItems() > 0) m.addSubMenu (juce::String (juce::CharPointer_UTF8 ("(FAVORITOS ★)")), favM);
+        juce::PopupMenu artist;
+        artist.addSubMenu ("TRAP / RAP", trap);
+        artist.addSubMenu ("R&B / POP", rnb);
+        artist.addSubMenu ("HYPER / ALT", alt);
+        m.addSubMenu ("(ARTIST)", artist);
+        m.addSubMenu ("(BACKVOCALS)", backs);
+    };
     for (int i = 0; i < names.size(); ++i)
     {
+        const bool cur = names[i] == proc.getPresetName();
+        if (favs.contains (names[i])) favM.addItem (i + 1, names[i], true, cur);
         if (fac[i] && i > 0)
         {
-            (bvNames.contains (names[i]) ? backs : artist).addItem (i + 1, names[i], true, names[i] == proc.getPresetName());
+            auto& dst = bvNames.contains (names[i]) ? backs : trapNames.contains (names[i]) ? trap : rnbNames.contains (names[i]) ? rnb : alt;
+            dst.addItem (i + 1, names[i], true, cur);
             continue;
         }
         if (i > 0 && fac[i - 1] && ! fac[i]) { addFolders(); m.addSeparator(); }
-        m.addItem (i + 1, names[i], true, names[i] == proc.getPresetName());
+        m.addItem (i + 1, names[i], true, cur);
     }
     if (names.size() > 0 && fac[names.size() - 1]) addFolders();
+    if (proc.getPresetName().isNotEmpty() && proc.getPresetName() != "Default")
+        m.addItem (1002, favs.contains (proc.getPresetName()) ? juce::String (juce::CharPointer_UTF8 ("QUITAR DE FAVORITOS ★"))
+                                                               : juce::String (juce::CharPointer_UTF8 ("AGREGAR A FAVORITOS ★")));
     m.addSeparator();
     m.addItem (1000, "GUARDAR PRESET...");
     if (! fac[juce::jmax (0, names.indexOf (proc.getPresetName()))] && names.contains (proc.getPresetName()))
@@ -845,6 +885,7 @@ void OhRightVoxAudioProcessorEditor::presetMenuResult (int r, const juce::String
 {
     {
         if (r > 0 && r <= names.size()) loadPresetByName (names[r - 1]);
+        else if (r == 1002) { proc.toggleFavorite (proc.getPresetName()); repaint(); }
         else if (r == 1000)
         {
             auto* w = new juce::AlertWindow ("Guardar preset", juce::String (juce::CharPointer_UTF8 ("Nombre del preset (podés usar el nombre del artista o la canción):")), juce::MessageBoxIconType::NoIcon, this);
