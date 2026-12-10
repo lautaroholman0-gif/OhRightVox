@@ -861,7 +861,7 @@ void OhRightVoxAudioProcessorEditor::presetMenu()
     juce::PopupMenu m;
     // carpetas: (FAVORITOS) arriba, (ARTIST) dividido por estilo y (BACKVOCALS) para coros, dobles y adlibs
     const juce::StringArray bvNames { "QUAD", "DOBLES", "ADLIB GRAVE", "ADLIB TELEFONO", "ADLIB GRITO", "SUSURRO" };
-    const juce::StringArray trapNames { "1AN", "PEEP SHOW", "TRIPLE X", "TWIZZY", "ES DEE", "D3KO", "VAMP", "X MAN", "NO STYLIST", "XO TOUR",
+    const juce::StringArray trapNames { "ROLO2", "1AN", "PEEP SHOW", "TRIPLE X", "TWIZZY", "ES DEE", "D3KO", "VAMP", "X MAN", "NO STYLIST", "XO TOUR",
                                         "LOVE SCARS", "999", "CACTUS", "6 GOD", "VULTURES", "GLOCK", "CALI", "SHINE", "BASED", "CAMO", "2093",
                                         "ABSTRACT", "CRYBABY", "CLEAN VERSE" };
     const juce::StringArray rnbNames { "YUKON NIGHTS", "PINK GUY", "TIMELESS", "MILLION", "NIGHTS LIKE THIS", "TWENTIES", "ACT II", "DAISIES",
