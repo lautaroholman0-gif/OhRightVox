@@ -84,8 +84,10 @@ namespace orvdsp
             while (rp >= (float) sz) rp -= (float) sz;
             int i0 = (int) rp; if (i0 < 0) i0 = 0; if (i0 >= sz) i0 = sz - 1;
             const float fr = juce::jlimit (0.0f, 1.0f, rp - (float) i0);
-            const int i1 = (i0 + 1) % sz;
-            return line[i][(size_t) i0] * (1.0f - fr) + line[i][(size_t) i1] * fr;
+            const auto& L = line[i];
+            const float ym1 = L[(size_t) ((i0 + sz - 1) % sz)], y0 = L[(size_t) i0], y1 = L[(size_t) ((i0 + 1) % sz)], y2 = L[(size_t) ((i0 + 2) % sz)];
+            const float c1 = 0.5f * (y1 - ym1), c2 = ym1 - 2.5f * y0 + 2.0f * y1 - 0.5f * y2, c3 = 0.5f * (y2 - ym1) + 1.5f * (y0 - y1);
+            return ((c3 * fr + c2) * fr + c1) * fr + y0;   // cúbica: la cola no se opaca por la modulación
         }
         float allpass (int c, int k, float x)
         {
@@ -178,38 +180,59 @@ namespace orvdsp
     // Devuelve también la entrada alineada (para mezclas paralelas) — retardo fijo: Os2::delay muestras.
     struct Os2
     {
-        static constexpr int delay = 5;
-        float xh[4] {}; float st[13] {}; int sp = 0; float dl[8] {}; int dp = 0;
-        static const float* taps()
+        // v0.6: filtros largos (interpolador 16 coef. + media banda 31 coef.): plano hasta ~18 kHz a 48 kHz
+        // (antes perdía 3 dB arriba y opacaba cada módulo con saturación). Retardo fijo: 15 muestras.
+        static constexpr int L = 8, N = 31, delay = L + (N - 1) / 4;
+        float xw[2 * L] {}; float u[N] {}; float dl[32] {}; int dp = 0;
+        static double besselI0 (double x) { double s = 1.0, t = 1.0; for (int k = 1; k < 30; ++k) { t *= (x / (2.0 * k)) * (x / (2.0 * k)); s += t; } return s; }
+        static const float* hu()
         {
-            static float h[13]; static bool init = false;
+            static float h[2 * L]; static bool init = false;
             if (! init)
             {
-                float sum = 0.0f;
-                for (int k = -6; k <= 6; ++k)
+                double sum = 0.0, w[2 * L];
+                for (int j = 0; j < 2 * L; ++j)
                 {
-                    const float x = (float) k * 0.5f;
-                    const float sinc = k == 0 ? 1.0f : std::sin (3.14159265f * x) / (3.14159265f * x);
-                    const float w = 0.5f + 0.5f * std::cos (3.14159265f * (float) k / 7.0f);
-                    h[k + 6] = 0.5f * sinc * w; sum += h[k + 6];
+                    const double k = j - (L - 0.5), r = (2.0 * j - (2 * L - 1)) / (double) (2 * L - 1);
+                    const double sinc = std::sin (3.14159265358979 * k) / (3.14159265358979 * k);
+                    w[j] = sinc * besselI0 (7.0 * std::sqrt (juce::jmax (0.0, 1.0 - r * r))) / besselI0 (7.0); sum += w[j];
                 }
-                for (auto& v : h) v /= sum;
+                for (int j = 0; j < 2 * L; ++j) h[j] = (float) (w[j] / sum);
                 init = true;
             }
             return h;
         }
-        void push (float v) { st[sp] = v; sp = (sp + 1) % 13; }
+        static const float* hd()
+        {
+            static float h[N]; static bool init = false;
+            if (! init)
+            {
+                double sum = 0.0, w[N];
+                for (int j = 0; j < N; ++j)
+                {
+                    const double k = j - (N - 1) * 0.5, r = 2.0 * j / (double) (N - 1) - 1.0;
+                    const double sinc = k == 0.0 ? 1.0 : std::sin (3.14159265358979 * k * 0.5) / (3.14159265358979 * k * 0.5);
+                    w[j] = 0.5 * sinc * besselI0 (7.0 * std::sqrt (juce::jmax (0.0, 1.0 - r * r))) / besselI0 (7.0); sum += w[j];
+                }
+                for (int j = 0; j < N; ++j) h[j] = (float) (w[j] / sum);
+                init = true;
+            }
+            return h;
+        }
         template <typename F> float process (float x, F&& nl, float& aligned)
         {
-            xh[0] = xh[1]; xh[1] = xh[2]; xh[2] = xh[3]; xh[3] = x;
-            dl[dp] = x; aligned = dl[(dp + 8 - delay) % 8]; dp = (dp + 1) % 8;
-            const float g = nl (xh[1]);
-            const float m = nl ((-xh[0] + 9.0f * xh[1] + 9.0f * xh[2] - xh[3]) * 0.0625f);
-            push (g);
-            const float* h = taps();
+            for (int j = 0; j < 2 * L - 1; ++j) xw[j] = xw[j + 1];
+            xw[2 * L - 1] = x;
+            dl[dp] = x; aligned = dl[(dp + 32 - delay) % 32]; dp = (dp + 1) % 32;
+            const float* a = hu();
+            float m = 0.0f;
+            for (int j = 0; j < 2 * L; ++j) m += a[j] * xw[j];
+            for (int j = 0; j < N - 2; ++j) u[j] = u[j + 2];
+            u[N - 2] = nl (xw[L - 1]);
+            u[N - 1] = nl (m);
+            const float* d = hd();
             float y = 0.0f;
-            for (int k = 0; k < 13; ++k) y += h[12 - k] * st[(sp + k) % 13];
-            push (m);
+            for (int j = 0; j < N; ++j) y += d[j] * u[j];
             return y;
         }
     };
@@ -229,62 +252,121 @@ namespace orvdsp
         void reset() { xp = Fp = 0.0f; }
     };
 
-    // ---- compresor FET estilo 1176 (UAD): el INPUT es ganancia contra un umbral fijo ----
-    // Subir INPUT comprime más Y levanta el nivel (como el equipo); OUTPUT es la ganancia de salida.
+    // ---- compresor FET (v0.6): realimentación como el equipo, detector con carga/descarga real ----
+    // INPUT es ganancia contra un umbral fijo: subir INPUT comprime más y levanta el nivel. OUTPUT es la salida.
+    // Color: el FET agrega 2da armónica que crece con la compresión; la etapa de salida clase A redondea los picos.
     struct Fet76
     {
-        struct Params { float inG = 1.0f, thrDb = -20.0f, ratio = 4.0f, knee = 6.0f, atkF = 0, atkS = 0, relF = 0, relS = 0, outG = 1.0f, grit = 0.05f; bool all = false; };
+        struct Params { float inG = 1.0f, thr = -14.0f, k = 3.0f, knee = 6.0f, aA = 0.5f, aR = 0.001f, aR2 = 0.0001f, outG = 1.0f, h2 = 0.02f, dcA = 0.001f; bool all = false; };
         static Params make (float inKnob, int ratioIdx, float atkMs, float relMs, float outDb, float sr)
         {
             static const float ratios[5] = { 4.0f, 8.0f, 12.0f, 20.0f, 20.0f };
+            static const float thrOfs[5] = { 0.0f, 1.5f, 3.0f, 4.5f, -4.0f };   // el umbral sube con el ratio, como el original
             Params p;
-            p.all = ratioIdx == 4;
-            const float inDb = (inKnob - 40.0f) * 0.45f;            // 40 = 0 dB (≈ '24' en el 1176: compresión moderada en voz)
-            p.inG = juce::Decibels::decibelsToGain (inDb);
-            static const float thrOfs[5] = { 0.0f, 1.5f, 3.0f, 4.5f, -4.0f };   // en el 1176 el umbral sube con el ratio
-            p.thrDb = -14.0f + thrOfs[juce::jlimit (0, 4, ratioIdx)];
-            p.ratio = ratios[juce::jlimit (0, 4, ratioIdx)];
-            p.knee = p.all ? 2.0f : 5.0f;                             // el FET tiene rodilla bastante dura
-            static const float atkMul[5] = { 1.0f, 1.15f, 1.3f, 1.6f, 0.5f };    // ratios altos: ataque algo más lento (como el original)
-            const float a = atkMs * atkMul[juce::jlimit (0, 4, ratioIdx)], r = relMs * (p.all ? 0.6f : 1.0f);
-            p.atkF = std::exp (-1.0f / (juce::jmax (0.01f, a) * 0.001f * sr));
-            p.atkS = std::exp (-1.0f / (juce::jmax (0.01f, a) * 6.0f * 0.001f * sr));
-            p.relF = std::exp (-1.0f / (juce::jmax (15.0f, r * 0.2f) * 0.001f * sr));
-            p.relS = std::exp (-1.0f / (r * 0.001f * sr));
+            const int ri = juce::jlimit (0, 4, ratioIdx);
+            p.all = ri == 4;
+            p.inG = juce::Decibels::decibelsToGain ((inKnob - 40.0f) * 0.45f);
+            p.thr = -14.0f + thrOfs[ri];
+            p.k = ratios[ri] - 1.0f;                                   // realimentación: ratio = 1 + k
+            p.knee = p.all ? 3.0f : (ri == 0 ? 8.0f : ri == 1 ? 6.0f : 4.5f);
+            const float tA = juce::jmax (0.02f, atkMs) * 0.001f * sr * 3.0f * (p.all ? 0.6f : 1.0f);
+            p.aA = juce::jmin (1.0f - std::exp (-1.0f / tA), 1.4f / (1.0f + p.k * (p.all ? 1.4f : 1.0f)));   // estable con ratios altos
+            const float tR = juce::jmax (20.0f, relMs) * 0.001f * sr * 0.7f;
+            p.aR = 1.0f - std::exp (-1.0f / tR);
+            p.aR2 = 1.0f - std::exp (-1.0f / (tR * 4.0f));
             p.outG = juce::Decibels::decibelsToGain (outDb);
-            p.grit = juce::jlimit (0.03f, 0.35f, 0.04f + 0.006f * juce::jmax (0.0f, inDb)) * (p.all ? 1.8f : 1.0f);
+            p.h2 = p.all ? 0.048f : 0.022f;
+            p.dcA = 1.0f - std::exp (-6.2831853f * 6.0f / sr);
             return p;
         }
-        float st = 0.0f, stF = 0.0f, stS = 0.0f;
+        float st = 0.0f, stF = 0.0f, stS = 0.0f;      // st = reducción actual (dB) para el medidor
+        float env = 0.0f, envS = 0.0f, g = 1.0f, dc[2] {};
         Os2 os[2];
-        float dry[2][8] {}; int dp = 0;
-        void reset() { st = stF = stS = 0.0f; for (auto& o : os) o = {}; for (auto& d : dry) for (auto& v : d) v = 0.0f; dp = 0; }
+        float dry[2][32] {}; int dp = 0;
+        void reset() { st = stF = stS = env = envS = 0.0f; g = 1.0f; dc[0] = dc[1] = 0.0f; for (auto& o : os) o = {}; for (auto& d : dry) for (auto& v : d) v = 0.0f; dp = 0; }
         // procesa una muestra estéreo; mix < 1 mezcla con la señal sin comprimir (alineada en tiempo)
         void process (float* s, int numCh, const Params& p, float mix = 1.0f)
         {
-            float pk = std::abs (s[0]) * p.inG;
-            if (numCh > 1) pk = juce::jmax (pk, std::abs (s[1]) * p.inG);
-            const float over = juce::Decibels::gainToDecibels (pk, -100.0f) - p.thrDb;
-            const float rEff = p.ratio * (1.0f + 0.03f * st);
-            const float slope = 1.0f - 1.0f / rEff;
-            float target = 0.0f;
-            if (2.0f * over > p.knee) target = over * slope;
-            else if (2.0f * over > -p.knee) { const float t = over + p.knee * 0.5f; target = slope * t * t / (2.0f * p.knee); }
-            stF = target + (target > stF ? p.atkF : p.relF) * (stF - target);
-            stS = target + (target > stS ? p.atkS : p.relS) * (stS - target);
-            st = juce::jmax (stF, stS);
-            const float g = p.inG * juce::Decibels::decibelsToGain (-st) * p.outG;
-            const float depth = juce::jlimit (0.0f, 1.0f, st / 12.0f);
-            const float grit = p.grit * (0.6f + 0.8f * depth);
+            float y[2] = { 0.0f, 0.0f }, rect = 0.0f;
+            for (int c = 0; c < numCh; ++c) { y[c] = s[c] * p.inG * g; rect = juce::jmax (rect, std::abs (y[c])); }
+            // el detector escucha la SALIDA (realimentación): carga rápido y descarga en dos etapas
+            env  += (rect > env  ? p.aA : p.aR) * (rect - env);
+            envS += (rect > envS ? p.aA * 0.5f : p.aR2) * (rect - envS);
+            const float e = juce::jmax (env, 0.5f * (env + envS));
+            const float over = juce::Decibels::gainToDecibels (e, -100.0f) - p.thr;
+            float t = 0.0f;
+            if (2.0f * over > p.knee) t = over;
+            else if (2.0f * over > -p.knee) { const float q = over + p.knee * 0.5f; t = q * q / (2.0f * p.knee); }
+            float gr = p.k * t;
+            if (p.all && over > 3.0f) gr += 0.25f * (over - 3.0f) * (over - 3.0f) / 6.0f;   // "todos los botones": se pasa de largo
+            st = stF = stS = juce::jlimit (0.0f, 40.0f, gr);
+            g = juce::Decibels::decibelsToGain (-st);
+            const float c2 = p.h2 * (0.25f + juce::jlimit (0.0f, 1.5f, st / 12.0f));
             for (int c = 0; c < numCh; ++c)
             {
-                float xd; const float y = os[c].process (s[c] * g, [] (float v) { return 0.5f * std::tanh (2.0f * v); }, xd);
-                const float wet = xd + grit * (y - xd);
+                float xd;
+                float v = os[c].process (y[c], [c2] (float u) { const float w = u + c2 * u * u; return 1.25f * std::tanh ((w - 0.05f) * 0.8f) + 0.04996f; }, xd);
+                dc[c] += p.dcA * (v - dc[c]);
+                const float wet = (v - dc[c]) * p.outG;
                 dry[c][dp] = s[c];
-                const float d = dry[c][(dp + 8 - Os2::delay) % 8];
+                const float d = dry[c][(dp + 32 - Os2::delay) % 32];
                 s[c] = mix >= 1.0f ? wet : d * (1.0f - mix) + wet * mix;
             }
-            dp = (dp + 1) % 8;
+            dp = (dp + 1) % 32;
+        }
+    };
+
+    // ---- compresor óptico (v0.6): celda T4 de verdad — panel EL + fotorresistencia, realimentación,
+    // ataque ~10 ms, release en dos etapas (≈60 ms la primera mitad, 0.5 a 5 s el resto según cuánto comprimió),
+    // y la etapa de válvulas + transformador que le da el color (2da armónica suave).
+    struct Opto
+    {
+        struct Params { float scG = 1.0f, gamma = 2.0f, makeup = 1.0f, aE = 0.01f, aAt = 0.001f, aRf = 0.0001f, hpA = 0.3f, dcA = 0.001f, memUp = 0.0f, memDn = 0.0f, sr = 48000.0f; };
+        static Params make (float peak, float gainKnob, int mode, float sr)
+        {
+            Params p; const bool lim = mode == 1;
+            p.scG = juce::Decibels::decibelsToGain (-24.5f + peak * 0.5f + (lim ? 6.0f : 0.0f));
+            p.gamma = lim ? 6.0f : 2.0f;                         // COMPRESS ≈ 3:1 muy suave, LIMIT mucho más firme
+            p.makeup = juce::Decibels::decibelsToGain (gainKnob * 0.2f);
+            p.aE  = 1.0f - std::exp (-1.0f / (0.0015f * sr));
+            p.aAt = 1.0f - std::exp (-1.0f / (0.010f * sr));
+            p.aRf = 1.0f - std::exp (-1.0f / (0.060f * sr));
+            p.hpA = 1.0f - std::exp (-6.2831853f * 2500.0f / sr);
+            p.dcA = 1.0f - std::exp (-6.2831853f * 5.0f / sr);
+            p.memUp = 1.0f - std::exp (-1.0f / (3.0f * sr));
+            p.memDn = 1.0f - std::exp (-1.0f / (20.0f * sr));
+            p.sr = sr;
+            return p;
+        }
+        float gr = 0.0f, g = 1.0f, el = 0.0f, cF = 0.0f, cS = 0.0f, mem = 0.0f, hp[2] {}, dc[2] {};
+        Os2 os[2];
+        void reset() { gr = el = cF = cS = mem = 0.0f; g = 1.0f; for (int c = 0; c < 2; ++c) hp[c] = dc[c] = 0.0f; for (auto& o : os) o = {}; }
+        void process (float* s, int numCh, const Params& p)
+        {
+            float a[2] = { 0.0f, 0.0f }, drv = 0.0f;
+            for (int c = 0; c < numCh; ++c)
+            {
+                a[c] = s[c] * g;                                  // atenuador óptico
+                hp[c] += p.hpA * (a[c] - hp[c]);
+                drv = juce::jmax (drv, std::abs (a[c] + 0.6f * (a[c] - hp[c])));   // la cadena lateral escucha un poco más los medios-agudos
+            }
+            const float d = drv * p.scG;
+            el += (d > el ? p.aE : p.aE * 0.3f) * (d - el);
+            const float G = juce::jmin (3000.0f, 30.0f * std::pow (el, p.gamma));
+            const float on = juce::jlimit (0.0f, 1.0f, gr / 10.0f);
+            mem += (on > mem ? p.memUp : p.memDn) * (on - mem);
+            const float aRs = 1.0f - std::exp (-1.0f / ((0.5f + 4.5f * mem) * p.sr));
+            cF += (G > cF ? p.aAt : p.aRf) * (G - cF);
+            cS += (G > cS ? p.aAt * 0.6f : aRs) * (G - cS);
+            g = 1.0f / (1.0f + 0.5f * (cF + cS));
+            gr = -juce::Decibels::gainToDecibels (g, -100.0f);
+            for (int c = 0; c < numCh; ++c)
+            {
+                float xd;
+                float v = os[c].process (a[c] * p.makeup, [] (float u) { const float w = u + 0.05f * u * u; return std::tanh (w * 0.9f) / 0.9f; }, xd);
+                dc[c] += p.dcA * (v - dc[c]);
+                s[c] = v - dc[c];
+            }
         }
     };
 
@@ -466,6 +548,7 @@ private:
     Filter busF[2][4];
     float busCache[10] = {};
     float busEnv = 0.0f, busGr = 0.0f, busGrS = 0.0f;
+    float busLp[2] = {};   // BUS-4K: filtro de la cadena lateral
     // VARI-MU
     float vmEnv = 0.0f, vmGr = 0.0f, vmGrSlow = 0.0f, vmGrSlow2 = 0.0f;
     orvdsp::AdaaTanh adaaVm[2];
@@ -507,7 +590,8 @@ private:
     float laMs = 0.0f, laSlow = 0.0f, laMem = 0.0f, laHp[2] = {};
     float vtDc[2][2] = {};
     float state1176 = 0.0f, stF1176 = 0.0f, stS1176 = 0.0f, stateLA = 0.0f;
-    orvdsp::Fet76 fetMain, fetNy;   // reducción de ganancia actual (dB)
+    orvdsp::Fet76 fetMain, fetNy;
+    orvdsp::Opto opto;   // reducción de ganancia actual (dB)
     orvdsp::Os2 osColor[2], osFet[2], osVt[2], osVtOut[2], osTape[2], osDly[2];
     orvdsp::AdaaTanh adaaRadio[2], adaaRadio2[2];
     float radioEnv[2] = {}, radioDc[2] = {};
@@ -523,6 +607,8 @@ private:
 
     // DENSITY (multibanda, compresión hacia arriba y hacia abajo)
     juce::dsp::LinkwitzRileyFilter<float> dLp1, dHp1, dLp2, dHp2, dAp2;
+    juce::dsp::LinkwitzRileyFilter<float> dsXo;   // de-esser: corte de bandas que suma plano
+    float dsE = 0.0f, dsB = 0.0f;
     float densLastXLo = 88.0f, densLastXHi = 2500.0f;
     float dEnv[3] = { 0.0f, 0.0f, 0.0f }, dGainDb[3] = { 0.0f, 0.0f, 0.0f };
 public:
