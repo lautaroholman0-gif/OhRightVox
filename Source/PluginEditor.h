@@ -101,12 +101,13 @@ private:
     ModuleList list;
     std::unique_ptr<ModulePage> page;
     std::unique_ptr<juce::Component> home;
+    std::unique_ptr<juce::Component> matchPage;   // MI VOZ
     int currentPage = -1;
 
     pui::PButton talk { juce::String (juce::CharPointer_UTF8 ("[ ● HABLAR ]")) }, bypassBtn { "BYPASS" };
     juce::TextEditor cmd;
     std::unique_ptr<juce::AudioProcessorValueTreeState::ButtonAttachment> bypassAtt;
-    juce::Rectangle<int> presetArea, prevArea, nextArea, logoArea, abArea[2];
+    juce::Rectangle<int> presetArea, prevArea, nextArea, logoArea, abArea[2], myVoiceArea;
 
     juce::String reply, heard;
     float replyAlpha = 0.0f;

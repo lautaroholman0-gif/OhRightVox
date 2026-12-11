@@ -1,4 +1,5 @@
 #include "PluginEditor.h"
+#include "MatchPage.h"
 
 #if ! JUCE_MAC
 void orvStartDictation() {}
@@ -739,6 +740,15 @@ void OhRightVoxAudioProcessorEditor::openPage (int id)
     page->setBounds (pageArea);
     addAndMakeVisible (*page);
     page->toBack();
+    if (id == 30)   // MI VOZ
+    {
+        page->setVisible (false);
+        matchPage = std::make_unique<MatchPage> (proc);
+        matchPage->setBounds (pageArea);
+        addAndMakeVisible (*matchPage);
+        matchPage->toBack();
+    }
+    else matchPage.reset();
     ring.small = id >= -1 && id != -1;
     resized();
     list.repaint();
@@ -763,11 +773,13 @@ void OhRightVoxAudioProcessorEditor::resized()
     nextArea = { W / 2 + 160, 30, 30, 26 };
     abArea[0] = { W / 2 + 205, 30, 26, 26 };
     abArea[1] = { W / 2 + 233, 30, 26, 26 };
+    myVoiceArea = { W / 2 + 272, 30, 72, 26 };
     // todo lo de adentro se escala igual (la esquina para achicar queda afuera de la escala)
     const auto tf = juce::AffineTransform::scale (uiScale);
     for (auto* c : { (juce::Component*) &list, (juce::Component*) &ring, (juce::Component*) &talk, (juce::Component*) &cmd, (juce::Component*) &bypassBtn })
         c->setTransform (tf);
     if (page) page->setTransform (tf);
+    if (matchPage) matchPage->setTransform (tf);
 }
 
 void OhRightVoxAudioProcessorEditor::paint (juce::Graphics& g)
@@ -791,6 +803,20 @@ void OhRightVoxAudioProcessorEditor::paint (juce::Graphics& g)
         g.drawRect (abArea[k].toFloat().reduced (2.0f), 1.0f);
         if (on) { g.setColour (pui::white (0.12f)); g.fillRect (abArea[k].reduced (3)); }
         pui::text (g, k == 0 ? "A" : "B", (float) abArea[k].getCentreX(), 48, 11.0f, on ? 0.95f : 0.45f);
+    }
+    // MI VOZ (ajuste del preset a tu micrófono y tu voz)
+    {
+        const bool mv = proc.parameters.getRawParameterValue ("matchOn")->load() > 0.5f;
+        const auto r = myVoiceArea.toFloat().reduced (2.0f);
+        if (mv)
+        {
+            pui::Rng rng (99u);
+            const int n = (int) (r.getWidth() * r.getHeight() * 0.5f);
+            for (int i = 0; i < n; ++i) pui::dot (g, r.getX() + rng.next() * r.getWidth(), r.getY() + rng.next() * r.getHeight(), 0.15f + 0.6f * rng.next());
+            g.setColour (juce::Colours::black.withAlpha (0.7f)); g.fillRect (r.withSizeKeepingCentre (56.0f, 14.0f));
+        }
+        else { g.setColour (pui::white (currentPage == 30 ? 0.8f : 0.3f)); g.drawRect (r, 1.0f); }
+        pui::text (g, "MI VOZ", (float) myVoiceArea.getCentreX(), 48, 10.5f, mv || currentPage == 30 ? 0.95f : 0.55f, juce::Justification::centred, mv, 80);
     }
     // entrada
     pui::text (g, juce::String (juce::CharPointer_UTF8 ("● IN  ")) + (inLevel < -90.0f ? juce::String (juce::String (juce::CharPointer_UTF8 ("-∞"))) : juce::String (inLevel, 1)) + " dB", (float) (currentPage == -1 ? W - 44 : W - 120), 46, 10.0f, 0.55f, juce::Justification::centredRight, false, 220);
@@ -826,6 +852,7 @@ void OhRightVoxAudioProcessorEditor::mouseDown (const juce::MouseEvent& e)
         openPage (currentPage);
         repaint();
     }
+    else if (myVoiceArea.contains (pos)) openPage (currentPage == 30 ? -1 : 30);
     else if (logoArea.contains (pos)) openPage (-1);
 }
 

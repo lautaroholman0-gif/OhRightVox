@@ -237,6 +237,83 @@ namespace orvdsp
         }
     };
 
+    // ---- AJUSTAR A MI VOZ: EQ de entrada (10 bandas) que lleva el balance de tu voz/micrófono al de las voces
+    // con las que se calibraron los presets. Bandas = las del analizador del AUTO MIX.
+    inline C::Ptr matchCoeffs (double sr, int b, float gainDb)
+    {
+        static const float fc[10] = { 75.0f, 113.0f, 226.0f, 453.0f, 877.0f, 1697.0f, 3098.0f, 5099.0f, 8062.0f, 11000.0f };
+        static const float q[10]  = { 0.7f, 1.3f, 1.3f, 1.3f, 1.5f, 1.4f, 1.9f, 1.9f, 1.6f, 0.7f };
+        const float g = juce::Decibels::decibelsToGain (gainDb);
+        const float f = juce::jmin (fc[b], (float) (0.42 * sr));
+        if (b == 0) return C::makeLowShelf (sr, f, q[b], g);
+        if (b == 9) return C::makeHighShelf (sr, f, q[b], g);
+        return C::makePeakFilter (sr, f, q[b], g);
+    }
+
+    // ---- PITCH (v0.7): cambio de tono por granos con empalme sincronizado (SOLA). Cada vez que un grano
+    // vuelve a empezar, busca el punto donde la forma de onda coincide con el otro grano: no hay "batido" ni
+    // temblor de fase como en el cambio de tono por granos fijos.
+    struct SolaShifter
+    {
+        std::vector<float> buf; int size = 0, w = 0; float ph = 0.0f, offA = 0.0f, offB = 0.0f; double sr = 48000.0;
+        void prepare (double sampleRate)
+        {
+            sr = sampleRate; size = 1; while (size < (int) (0.3 * sr)) size <<= 1;
+            buf.assign ((size_t) size, 0.0f); w = 0; ph = 0.0f; offA = offB = 0.0f;
+        }
+        void reset() { std::fill (buf.begin(), buf.end(), 0.0f); ph = 0.0f; offA = offB = 0.0f; }
+        float at (float d) const
+        {
+            float rp = (float) w - d; while (rp < 0.0f) rp += (float) size;
+            const int i0 = (int) rp; const float fr = rp - (float) i0; const int m = size - 1;
+            const float ym1 = buf[(size_t) ((i0 - 1) & m)], y0 = buf[(size_t) (i0 & m)], y1 = buf[(size_t) ((i0 + 1) & m)], y2 = buf[(size_t) ((i0 + 2) & m)];
+            const float c1 = 0.5f * (y1 - ym1), c2 = ym1 - 2.5f * y0 + 2.0f * y1 - 0.5f * y2, c3 = 0.5f * (y2 - ym1) + 1.5f * (y0 - y1);
+            return ((c3 * fr + c2) * fr + c1) * fr + y0;
+        }
+        float sample (int d) const { return buf[(size_t) ((w - d) & (size - 1))]; }
+        // busca el retraso extra (0..maxOff) que hace que el grano nuevo arranque "en fase" con el que suena
+        float bestOffset (float dNew, float dRef) const
+        {
+            const int L = (int) (0.010 * sr), maxOff = (int) (0.014 * sr);
+            auto score = [&] (int off, int step)
+            {
+                double s = 0.0, ea = 0.0, eb = 0.0;
+                for (int k = 0; k < L; k += step)
+                {
+                    const float a = sample ((int) dNew + off - k), b = sample ((int) dRef - k);
+                    s += (double) a * b; ea += (double) a * a; eb += (double) b * b;
+                }
+                return s / std::sqrt (ea * eb + 1e-12);
+            };
+            int best = 0; double bs = -2.0;
+            for (int off = 0; off <= maxOff; off += 4) { const double v = score (off, 4); if (v > bs) { bs = v; best = off; } }
+            const int c = best; bs = -2.0;
+            for (int off = juce::jmax (0, c - 4); off <= juce::jmin (maxOff, c + 4); ++off) { const double v = score (off, 1); if (v > bs) { bs = v; best = off; } }
+            return (float) best;
+        }
+        float process (float x, float ratio)
+        {
+            buf[(size_t) w] = x;
+            const float W = (float) (0.040 * sr), minD = 3.0f;
+            const float pb = std::fmod (ph + 0.5f, 1.0f);
+            const float dA = minD + ph * W + offA, dB = minD + pb * W + offB;
+            const float gA = std::sin (juce::MathConstants<float>::pi * ph), gB = std::sin (juce::MathConstants<float>::pi * pb);
+            const float y = at (dA) * gA * gA + at (dB) * gB * gB;
+            const float inc = (1.0f - ratio) / W;
+            ph += inc;
+            if (ph >= 1.0f || ph < 0.0f)   // el grano A vuelve a empezar (su ventana está en cero: el cambio no se oye)
+            {
+                ph -= std::floor (ph);
+                offA = bestOffset (minD + ph * W, minD + std::fmod (ph + 0.5f, 1.0f) * W + offB);
+            }
+            const float pbNew = std::fmod (ph + 0.5f, 1.0f);
+            if ((inc > 0.0f && pbNew < pb) || (inc < 0.0f && pbNew > pb))   // ídem grano B
+                offB = bestOffset (minD + pbNew * W, minD + ph * W + offA);
+            w = (w + 1) & (size - 1);
+            return y;
+        }
+    };
+
     struct AdaaTanh
     {
         float xp = 0.0f, Fp = 0.0f;
@@ -497,6 +574,9 @@ public:
     int abCurrent() const { return abCur; }
     static juce::AudioProcessorValueTreeState::ParameterLayout createParameterLayout(bool withCopyParams = true);
     static bool isCopyableParam(const juce::String& id);
+    static bool isMatchParam(const juce::String& id);
+    std::vector<std::pair<juce::String, float>> matchSnapshot();
+    void restoreMatch(const std::vector<std::pair<juce::String, float>>& v);
 
     // ---- cadena modular (v33) ----
     enum ModuleId { M_PRE = 0, M_EQ, M_BUS, M_DEESS, M_FET, M_PULT, M_DENS, M_VT, M_LA, M_VM, M_AIR, M_RESO, M_NY, M_COUNT };
@@ -607,7 +687,11 @@ private:
 
     // DENSITY (multibanda, compresión hacia arriba y hacia abajo)
     juce::dsp::LinkwitzRileyFilter<float> dLp1, dHp1, dLp2, dHp2, dAp2;
-    juce::dsp::LinkwitzRileyFilter<float> dsXo;   // de-esser: corte de bandas que suma plano
+    juce::dsp::LinkwitzRileyFilter<float> dsXo;
+    orvdsp::SolaShifter pitchSh;
+    float dFull = 0.0f;   // MULTI: nivel de toda la voz
+    float modFade[32]; float modTgt[32] {}; float outGainSm = -1.0f, inGainSm = -1.0f;   // fundidos al prender/apagar y perillas suaves
+    Filter matchF[2][10]; float matchCache[11] = { -99.0f };    // de-esser: corte de bandas que suma plano
     float dsE = 0.0f, dsB = 0.0f;
     float densLastXLo = 88.0f, densLastXHi = 2500.0f;
     float dEnv[3] = { 0.0f, 0.0f, 0.0f }, dGainDb[3] = { 0.0f, 0.0f, 0.0f };

@@ -37,6 +37,25 @@ OhRightVoxAudioProcessor::OhRightVoxAudioProcessor(bool isCopyEngine)
     }
 }
 
+bool OhRightVoxAudioProcessor::isMatchParam(const juce::String& id)
+{
+    return id == "matchOn" || id == "matchTrim" || (id.startsWith("mG") && id.length() <= 3);
+}
+
+std::vector<std::pair<juce::String, float>> OhRightVoxAudioProcessor::matchSnapshot()
+{
+    std::vector<std::pair<juce::String, float>> v;
+    for (auto* prm : getParameters())
+        if (auto* ap = dynamic_cast<juce::AudioProcessorParameterWithID*>(prm))
+            if (isMatchParam(ap->paramID)) v.push_back({ ap->paramID, prm->getValue() });
+    return v;
+}
+
+void OhRightVoxAudioProcessor::restoreMatch(const std::vector<std::pair<juce::String, float>>& v)
+{
+    for (auto& kv : v) if (auto* p = parameters.getParameter(kv.first)) p->setValueNotifyingHost(kv.second);
+}
+
 bool OhRightVoxAudioProcessor::isCopyableParam(const juce::String& id)
 {
     static const char* pre[] = { "hpf", "lpf", "eq", "deess", "c76", "la", "pult", "dens", "vt", "bus", "air" };
@@ -382,6 +401,12 @@ juce::AudioProcessorValueTreeState::ParameterLayout OhRightVoxAudioProcessor::cr
     layout.add(std::make_unique<APF>("resoSel", "RESO Selectivity", juce::NormalisableRange<float>(0.0f, 10.0f, 0.01f), 3.5f));
     layout.add(std::make_unique<APF>("resoMix", "RESO Mix", juce::NormalisableRange<float>(0.0f, 100.0f, 0.1f), 100.0f));
 
+    // AJUSTAR A MI VOZ (no forma parte de los presets: se mantiene al cambiar de preset)
+    layout.add(std::make_unique<APB>("matchOn", "Mi Voz On", false));
+    layout.add(std::make_unique<APF>("matchTrim", "Mi Voz Nivel", juce::NormalisableRange<float>(-24.0f, 24.0f, 0.1f), 0.0f));
+    for (int b = 0; b < 10; ++b)
+        layout.add(std::make_unique<APF>("mG" + juce::String(b), "Mi Voz Banda " + juce::String(b + 1), juce::NormalisableRange<float>(-12.0f, 12.0f, 0.1f), 0.0f));
+
     // parámetros de las copias de módulos (c2_ = segunda vez en la cadena, c3_ = tercera): automatizables desde el DAW
     std::vector<std::unique_ptr<juce::RangedAudioParameter>> extra;
     if (withCopyParams)
@@ -428,6 +453,9 @@ void OhRightVoxAudioProcessor::prepareToPlay(double sampleRate, int samplesPerBl
         dLp2.setCutoffFrequency(2500.0f); dHp2.setCutoffFrequency(2500.0f); dAp2.setCutoffFrequency(2500.0f);
         for (auto* f : { &dLp1, &dHp1, &dLp2, &dHp2, &dAp2 }) { f->prepare(ds); f->reset(); }
         dsXo.prepare(ds); dsXo.reset(); dsE = dsB = 0.0f;
+        for (auto& v : modFade) v = -1.0f; outGainSm = inGainSm = -1.0f;
+        for (int c = 0; c < 2; ++c) for (int k = 0; k < 10; ++k) { matchF[c][k].coefficients = orvdsp::matchCoeffs(sampleRate, k, 0.0f); matchF[c][k].reset(); }
+        matchCache[10] = -1.0f;
         for (auto& v : dEnv) v = 0.0f;
         for (auto& v : dGainDb) v = 0.0f;
         duckEnv = 0.0f; duckGain = 1.0f;
@@ -472,7 +500,7 @@ void OhRightVoxAudioProcessor::prepareToPlay(double sampleRate, int samplesPerBl
     stackBuf.assign((size_t) stackSize, 0.0f); stackWrite = 0;
     for (auto& v : stackPh) v = 0.0f;
     stackHp[0] = stackHp[1] = 0.0f; stackMixSm = 0.0f;
-    flFb[0] = flFb[1] = 0.0f; flPh = 0.0f; pitchPh = 0.0f;
+    flFb[0] = flFb[1] = 0.0f; flPh = 0.0f; pitchPh = 0.0f; pitchSh.prepare(sampleRate);
     sfxWrite = 0; for (auto& r : sfxLp) r[0] = r[1] = 0.0f; for (auto& r : sfxLp2) r[0] = r[1] = 0.0f; for (auto& r : sfxHp) r[0] = r[1] = 0.0f; tapeLp[0] = tapeLp[1] = 0.0f;
     for (auto& r : radioHp) r[0] = r[1] = 0.0f; for (auto& r : radioLp) r[0] = r[1] = r[2] = 0.0f; lofiHold[0] = lofiHold[1] = 0.0f; lofiCount = 0;
     delaySize = (int) (sampleRate * 4.1) + 8;   // alcanza para 1/1 a 60 BPM
@@ -638,7 +666,36 @@ void OhRightVoxAudioProcessor::processBlock(juce::AudioBuffer<float>& buffer, ju
     if (dryBuf.getNumChannels() < numCh || dryBuf.getNumSamples() < numSamples)
         dryBuf.setSize(2, juce::jmax(numSamples, 2048), false, false, true);
 
-    const float inGainLin = juce::Decibels::decibelsToGain(P("inGain"));
+    const float inGainT = juce::Decibels::decibelsToGain(P("inGain"));
+    if (inGainSm < 0.0f) inGainSm = inGainT;
+    const float inGainA = 1.0f - std::exp(-1.0f / (0.02f * (float) currentSampleRate));
+    float inGainLin = inGainSm;
+    // prender/apagar un módulo: fundido de 15 ms en vez de un corte seco (sin clics)
+    auto fadeOn = [this](int id, bool target)
+    {
+        if (modFade[id] < 0.0f) modFade[id] = target ? 1.0f : 0.0f;
+        modTgt[id] = target ? 1.0f : 0.0f;
+        return target || modFade[id] > 1.0e-4f;
+    };
+    const float fadeA = 1.0f - std::exp(-1.0f / (0.015f * (float) currentSampleRate));
+    const bool matchOnP = P("matchOn") > 0.5f;
+    const float matchTrimLin = juce::Decibels::decibelsToGain(P("matchTrim"));
+    if (matchOnP)
+    {
+        bool changed = std::abs(matchCache[10] - (float) currentSampleRate) > 0.5f;
+        float gv[10];
+        for (int k = 0; k < 10; ++k) { gv[k] = P(("mG" + juce::String(k)).toRawUTF8()); if (std::abs(gv[k] - matchCache[k]) > 1.0e-3f) changed = true; }
+        if (changed)
+        {
+            for (int k = 0; k < 10; ++k)
+            {
+                matchCache[k] = gv[k];
+                auto cf = orvdsp::matchCoeffs(currentSampleRate, k, gv[k]);
+                for (int c = 0; c < 2; ++c) *matchF[c][k].coefficients = *cf;
+            }
+            matchCache[10] = (float) currentSampleRate;
+        }
+    }
 
     // noise gate
     const bool gateActive = P("gateBypass") < 0.5f;
@@ -690,7 +747,7 @@ void OhRightVoxAudioProcessor::processBlock(juce::AudioBuffer<float>& buffer, ju
     else soloCache[0] = -2.0f;
 
     // de-esser: solo reduce la banda de las eses, el resto de la voz queda intacto
-    const bool deessOn = P("deessOn") > 0.5f;
+    const bool deessOn = fadeOn(M_DEESS, P("deessOn") > 0.5f);
     const bool hq = true;   // los saturadores siempre trabajan sobremuestreados (sin aliasing)   // modo HQ: los saturadores trabajan al doble de velocidad (menos aliasing)
     const bool deessWide = P("deessWide") > 0.5f;   // WIDE: baja toda la voz cuando hay una ese (si no: solo la banda de las eses)
     const float deessFreq = P("deessFreq");
@@ -713,7 +770,7 @@ void OhRightVoxAudioProcessor::processBlock(juce::AudioBuffer<float>& buffer, ju
     const bool listening = deessOn && deessListen.load() && (size_t) numSamples <= listenBuf[0].size();
 
     // compresor rápido (estilo 1176 Rev A: ataque muy rápido, soltado en dos etapas, algo de "grit")
-    const bool c76On = P("c76On") > 0.5f;
+    const bool c76On = fadeOn(M_FET, P("c76On") > 0.5f);
     const auto fetP = orvdsp::Fet76::make(P("c76In"), juce::roundToInt(P("c76Ratio")), P("c76Atk"), P("c76Rel"), P("c76Out"), (float) sr);
     const bool nyOn = P("nyOn") > 0.5f;
     const auto nyP = orvdsp::Fet76::make(P("nyIn"), juce::roundToInt(P("nyRatio")), P("nyAtk"), P("nyRel"), P("nyOut"), (float) sr);
@@ -721,7 +778,7 @@ void OhRightVoxAudioProcessor::processBlock(juce::AudioBuffer<float>& buffer, ju
     float maxGrNy = 0.0f;
 
     // compresor suave (liberación que depende de cuánto comprime, como un óptico)
-    const bool laOn = P("laOn") > 0.5f;
+    const bool laOn = fadeOn(M_LA, P("laOn") > 0.5f);
     const auto optoP = orvdsp::Opto::make(P("laPeak"), P("laGain"), juce::roundToInt(P("laMode")), (float) sr);
     const float thrLA = -P("laPeak") * 0.4f;
     const float slopeLA = 1.0f - 1.0f / (juce::roundToInt(P("laMode")) == 1 ? 12.0f : 3.0f);
@@ -736,7 +793,7 @@ void OhRightVoxAudioProcessor::processBlock(juce::AudioBuffer<float>& buffer, ju
     const float laHpA = 1.0f - std::exp(-6.2831853f * 2500.0f / sr);
 
     // DENSITY (3 bandas: 88 Hz / 2,5 kHz). Sube lo suave y baja lo fuerte de cada banda; MIX en paralelo.
-    const bool densOn = P("densOn") > 0.5f && P("densAmt") > 0.01f;
+    const bool densOn = fadeOn(M_DENS, P("densOn") > 0.5f && P("densAmt") > 0.01f);
     const float densDepth = P("densDepth") * 0.01f;      // 100 % = las bandas trabajan a fondo; AMOUNT las mezcla en paralelo
     const float densUp = P("densUp") * 0.01f, densDown = P("densDown") * 0.01f, densThr = P("densThr");
     const float densBandG[3] = { juce::Decibels::decibelsToGain(P("densLowG")), juce::Decibels::decibelsToGain(P("densMidG")), juce::Decibels::decibelsToGain(P("densHighG")) };
@@ -751,10 +808,12 @@ void OhRightVoxAudioProcessor::processBlock(juce::AudioBuffer<float>& buffer, ju
     const float densAtk = std::exp(-1.0f / ((0.0005f + 0.009f * densT) * sr));
     const float densRel = std::exp(-1.0f / ((0.03f + 0.27f * densT) * sr));
     const float densSm = std::exp(-1.0f / (0.002f * sr));
+    const float densAtkLo = std::exp(-1.0f / ((0.004f + 0.012f * densT) * sr)), densRelLo = std::exp(-1.0f / ((0.08f + 0.3f * densT) * sr));
+    const float densRelFull = std::exp(-1.0f / (0.15f * sr));
     const bool eqColorOn = P("eqColor") > 0.5f;
 
     // TUBE-5 EQ (después del DENSITY, antes del OPTO)
-    const bool vtOn = P("vtOn") > 0.5f;
+    const bool vtOn = fadeOn(M_VT, P("vtOn") > 0.5f);
     float vtGainIn = 1.0f; bool vtTubes = true;
     if (vtOn)
     {
@@ -777,7 +836,7 @@ void OhRightVoxAudioProcessor::processBlock(juce::AudioBuffer<float>& buffer, ju
     const float duckRel = std::exp(-1.0f / (0.25f * sr));
 
     // EQ tipo Pultec: va antes de los efectos (delay y reverb)
-    const bool pultOn = P("pultOn") > 0.5f;
+    const bool pultOn = fadeOn(M_PULT, P("pultOn") > 0.5f);
     if (pultOn)
         updatePultec(orvdsp::pultecSettings(juce::roundToInt(P("pultLowFreq")), P("pultLowBoost"), P("pultLowAtten"),
                                             juce::roundToInt(P("pultHiFreq")), P("pultHiBoost"), P("pultHiBw"),
@@ -797,7 +856,6 @@ void OhRightVoxAudioProcessor::processBlock(juce::AudioBuffer<float>& buffer, ju
     const float mxFlange = layerMix("sfxFlange", "sfxFlangeMix", 1.0f);
     const float mxPitch  = layerMix("sfxPitch", "sfxPitchMix", 1.2f);
     const float pitchRatio = std::pow(2.0f, juce::jlimit(-12.0f, 12.0f, P("sfxPitchSemi")) / 12.0f);
-    const float pitchWin = 0.045f * sr;
     const float flInc = juce::MathConstants<float>::twoPi * (0.12f + 0.9f * P("sfxP3")) / sr;
     const float sfxW = P("sfxP2"), sfxM = P("sfxP3"), sfxT = P("sfxTone");
     const float twoPiF = juce::MathConstants<float>::twoPi;
@@ -896,7 +954,7 @@ void OhRightVoxAudioProcessor::processBlock(juce::AudioBuffer<float>& buffer, ju
         }
     }
     // BUS-4K
-    const bool busOnP = P("busOn") > 0.5f;
+    const bool busOnP = fadeOn(M_BUS, P("busOn") > 0.5f);
     static const float busRatios[3] = { 2.0f, 4.0f, 10.0f };
     static const float busAtks[6] = { 0.0001f, 0.0003f, 0.001f, 0.003f, 0.010f, 0.030f };
     static const float busRels[4] = { 0.1f, 0.3f, 0.6f, 1.2f };
@@ -941,7 +999,7 @@ void OhRightVoxAudioProcessor::processBlock(juce::AudioBuffer<float>& buffer, ju
     const float vmRelS = std::exp(-1.0f / (tcRelS[vmTc] * sr));
     const float vmDetK = 1.0f - std::exp(-1.0f / (0.008f * sr));
     // AIR
-    const bool airOnP = P("airOn") > 0.5f;
+    const bool airOnP = fadeOn(M_AIR, P("airOn") > 0.5f);
     // como el Fresh Air: se nota apenas lo subís (la mitad del efecto en el primer cuarto de la perilla)
     const float airMidDb = 9.0f * std::sqrt(P("airMid") * 0.01f), airHighDb = 10.0f * std::sqrt(P("airHigh") * 0.01f);
     const float airMidA = dbg(airMidDb) - 1.0f, airHighA = dbg(airHighDb) - 1.0f, airTrimG = dbg(P("airTrim"));
@@ -978,6 +1036,7 @@ void OhRightVoxAudioProcessor::processBlock(juce::AudioBuffer<float>& buffer, ju
         float s[2] = { 0.0f, 0.0f };
         if (chainOnly) { for (int c = 0; c < numCh; ++c) stageBuf.getWritePointer(c)[n] = data[c][n]; continue; }
         float rawNow[2] = { 0.0f, 0.0f };
+        inGainSm += inGainA * (inGainT - inGainSm); inGainLin = inGainSm;
         {
         for (int c = 0; c < numCh; ++c)
         {
@@ -992,6 +1051,13 @@ void OhRightVoxAudioProcessor::processBlock(juce::AudioBuffer<float>& buffer, ju
         if (capOn && capW < capLen) capBuf[(size_t) capW++] = numCh > 1 ? 0.5f * (s[0] + s[1]) : s[0];
         liveBuf[liveW] = numCh > 1 ? 0.5f * (s[0] + s[1]) : s[0];
         if (++liveW >= liveN) liveW = 0;
+        if (matchOnP)   // AJUSTAR A MI VOZ: después de la captura (el análisis siempre ve tu voz cruda)
+            for (int c = 0; c < numCh; ++c)
+            {
+                float x = s[c] * matchTrimLin;
+                for (int k = 0; k < 10; ++k) if (matchCache[k] != 0.0f) x = matchF[c][k].processSample(x);
+                s[c] = x;
+            }
 
         // noise gate
         if (gateActive)
@@ -1037,6 +1103,9 @@ void OhRightVoxAudioProcessor::processBlock(juce::AudioBuffer<float>& buffer, ju
         float s[2] = { stageBuf.getReadPointer(0)[n], numCh > 1 ? stageBuf.getReadPointer(1)[n] : 0.0f };
         for (int ci = ci0; ci < ci1; ++ci)
         {
+            const int mid = chainLocal[ci];
+            const bool fading = mid >= 0 && mid < 32 && modFade[mid] >= 0.0f && (modFade[mid] != modTgt[mid] || modTgt[mid] == 0.0f);
+            const float pre[2] = { s[0], s[1] };
             switch (chainLocal[ci])
             {
             case M_EQ:
@@ -1174,16 +1243,24 @@ void OhRightVoxAudioProcessor::processBlock(juce::AudioBuffer<float>& buffer, ju
                     }
                     float wet[2] = { 0.0f, 0.0f };
                     float dryR[2] = { b[0][0] + b[1][0] + b[2][0], b[0][1] + b[1][1] + b[2][1] };
+                    {   // nivel de toda la voz: una banda que está muy por debajo no se levanta (graves, ruido, respiraciones)
+                        float pf = 0.0f; for (int c = 0; c < numCh; ++c) pf = juce::jmax(pf, std::abs(s[c]));
+                        dFull = pf + (pf > dFull ? densAtk : densRelFull) * (dFull - pf);
+                    }
+                    const float fullDb = juce::Decibels::gainToDecibels(dFull, -120.0f);
                     for (int k = 0; k < 3; ++k)
                     {
                         const float pk = juce::jmax(std::abs(b[k][0]), std::abs(b[k][1]));
-                        dEnv[k] = pk + (pk > dEnv[k] ? densAtk : densRel) * (dEnv[k] - pk);
+                        // graves: detector más lento (no sigue cada ciclo de la onda: sin distorsión ni "bombeo")
+                        const float aK = k == 0 ? densAtkLo : densAtk, rK = k == 0 ? densRelLo : densRel;
+                        dEnv[k] = pk + (pk > dEnv[k] ? aK : rK) * (dEnv[k] - pk);
                         const float lv = juce::Decibels::gainToDecibels(dEnv[k], -120.0f);
                         float g = 0.0f;
                         const float lvT = lv - densThr;                                                       // THRESHOLD mueve los dos umbrales
                         if (lvT > -24.0f)       g = -(lvT + 24.0f) * 0.85f;                                  // baja lo fuerte (casi limitador, como el OTT)
-                        else if (lvT < -36.0f)  g = juce::jmin(24.0f, (-36.0f - lvT) * 0.75f);               // sube lo suave (4:1 hacia arriba)
+                        else if (lvT < -36.0f)  g = juce::jmin(k == 0 ? 6.0f : 24.0f, (-36.0f - lvT) * 0.75f);   // sube lo suave (los graves, como mucho +6 dB)
                         if (lv < -55.0f) g *= juce::jlimit(0.0f, 1.0f, (lv + 70.0f) / 15.0f);                // no levanta el ruido de fondo
+                        if (g > 0.0f) g *= juce::jlimit(0.0f, 1.0f, (lv - (fullDb - 34.0f)) / 10.0f);    // ni lo que está muy por debajo de la voz
                         g = juce::jlimit(-18.0f, 18.0f, g);
                         g *= (g < 0.0f ? densDown : densUp);
                         dGainDb[k] = g + densSm * (dGainDb[k] - g);
@@ -1192,7 +1269,7 @@ void OhRightVoxAudioProcessor::processBlock(juce::AudioBuffer<float>& buffer, ju
                     }
                     for (int c = 0; c < numCh; ++c) s[c] = dryR[c] * (1.0f - densMix) + wet[c] * 1.6f * densMix;   // +4 dB de compensación, como el OTT
                 }
-                else { for (auto& v : dGainDb) v = 0.0f; for (auto& v : dEnv) v = 0.0f; }
+                else { for (auto& v : dGainDb) v = 0.0f; for (auto& v : dEnv) v = 0.0f; dFull = 0.0f; }
             }
             break;
             case M_VT:
@@ -1374,6 +1451,12 @@ void OhRightVoxAudioProcessor::processBlock(juce::AudioBuffer<float>& buffer, ju
             break;
             default: break;
             }
+            if (fading)   // fundido al prender/apagar el módulo
+            {
+                modFade[mid] += fadeA * (modTgt[mid] - modFade[mid]);
+                if (std::abs(modFade[mid] - modTgt[mid]) < 1.0e-4f) modFade[mid] = modTgt[mid];
+                for (int c = 0; c < numCh; ++c) s[c] = pre[c] + (s[c] - pre[c]) * modFade[mid];
+            }
         }
         for (int c = 0; c < numCh; ++c) stageBuf.getWritePointer(c)[n] = s[c];
     }
@@ -1527,14 +1610,9 @@ void OhRightVoxAudioProcessor::processBlock(juce::AudioBuffer<float>& buffer, ju
             if (mxPitch > 0.0f)       // pitch: la voz una octava (o los semitonos que elijas) más grave o más aguda, al centro
             {
                 stageIn(5);
-                const float d0 = pitchPh * pitchWin, d1 = std::fmod(pitchPh + 0.5f, 1.0f) * pitchWin;
-                const float g0 = std::sin(juce::MathConstants<float>::pi * pitchPh);
-                const float g1 = std::sin(juce::MathConstants<float>::pi * std::fmod(pitchPh + 0.5f, 1.0f));
-                const float pv = tap(5, 2, d0 + 2.0f) * g0 + tap(5, 2, d1 + 2.0f) * g1;
+                const float pv = pitchSh.process(0.5f * (x[0] + x[1]), pitchRatio);
                 addPan(pv, 0.0f, mxPitch * 1.1f);
                 finishAdd(5, mxPitch * mxPitch * 1.2f);
-                pitchPh += (1.0f - pitchRatio) / pitchWin;
-                if (pitchPh >= 1.0f) pitchPh -= 1.0f; if (pitchPh < 0.0f) pitchPh += 1.0f;
             }
             if (mxLofi > 0.0f)        // lo-fi: baja la resolución (se mezcla con lo que venga de antes)
             {
@@ -1665,7 +1743,8 @@ void OhRightVoxAudioProcessor::processBlock(juce::AudioBuffer<float>& buffer, ju
             int i0s[2], i1s[2]; float frs[2];
             for (int c = 0; c < 2; ++c)
             {
-                const float ds = juce::jlimit(1.0f, (float) (delaySize - 3), (c == 0 ? dTimeSm : dTimeSmR) + wow);
+                const float osComp = (dType == 0 && hq) ? (float) orvdsp::Os2::delay : 0.0f;   // la saturación de la cinta retrasa un poco: se descuenta (repeticiones a tempo)
+                const float ds = juce::jlimit(1.0f, (float) (delaySize - 3), (c == 0 ? dTimeSm : dTimeSmR) + wow - osComp);
                 float rp = (float) delayWrite - ds;
                 if (rp < 0.0f) rp += (float) delaySize;
                 int i0 = (int) rp;
@@ -1678,7 +1757,12 @@ void OhRightVoxAudioProcessor::processBlock(juce::AudioBuffer<float>& buffer, ju
             float d[2] = { 0.0f, 0.0f }, fb[2] = { 0.0f, 0.0f };
             for (int c = 0; c < numCh; ++c)
             {
-                d[c] = delayBuf[c][(size_t) i0s[c]] * (1.0f - frs[c]) + delayBuf[c][(size_t) i1s[c]] * frs[c];
+                {   // lectura cúbica: las repeticiones con "wow" de cinta no pierden agudos ni ensucian
+                    const auto& db = delayBuf[c]; const int i0 = i0s[c]; const float fr = frs[c];
+                    const float ym1 = db[(size_t) ((i0 + delaySize - 1) % delaySize)], y0 = db[(size_t) i0], y1 = db[(size_t) i1s[c]], y2 = db[(size_t) ((i1s[c] + 1) % delaySize)];
+                    const float c1 = 0.5f * (y1 - ym1), c2 = ym1 - 2.5f * y0 + 2.0f * y1 - 0.5f * y2, c3 = 0.5f * (y2 - ym1) + 1.5f * (y0 - y1);
+                    d[c] = ((c3 * fr + c2) * fr + c1) * fr + y0;
+                }
                 if (dLowOn)    // high-pass = señal menos su pasa-bajos (dos etapas)
                 {
                     dEq[c][0] = (1.0f - dLowA) * d[c] + dLowA * dEq[c][0];
@@ -1846,7 +1930,12 @@ void OhRightVoxAudioProcessor::processBlock(juce::AudioBuffer<float>& buffer, ju
 
     spectrumWrite.store(specW, std::memory_order_release);
 
-    buffer.applyGain(juce::Decibels::decibelsToGain(P("output")));
+    {   // salida: rampa entre bloques (mover la perilla no hace "escalones")
+        const float og = juce::Decibels::decibelsToGain(P("output"));
+        if (outGainSm < 0.0f) outGainSm = og;
+        buffer.applyGainRamp(0, numSamples, outGainSm, og);
+        outGainSm = og;
+    }
 
     // protección de salida: limitador de picos transparente (techo -0.5 dBFS, estéreo enlazado)
     // solo actúa en picos sueltos que pasarían 0 dBFS; no cambia el volumen general
@@ -1957,7 +2046,7 @@ const std::vector<OhRightVoxAudioProcessor::FactoryPreset>& OhRightVoxAudioProce
         { "XTACY", { { "output", -0.3f }, { "hpfOn", 1.0f }, { "hpfFreq", 120.0f }, { "hpfSlope", 1.0f }, { "lpfOn", 0.0f }, { "gateBypass", 0.0f }, { "deessOn", 1.0f }, { "c76On", 1.0f }, { "laOn", 1.0f }, { "pultOn", 0.0f }, { "densOn", 1.0f }, { "vtOn", 0.0f }, { "busOn", 1.0f }, { "airOn", 1.0f }, { "delayOn", 1.0f }, { "reverbOn", 1.0f }, { "sfxOn", 1.0f }, { "sfxDry", 1.0f }, { "stackOn", 0.0f }, { "reverbType", 1.0f }, { "reverbDecay", 0.387f }, { "reverbSize", 0.9f }, { "reverbMix", 0.183f }, { "reverbPre", 10.0f }, { "reverbHigh", 7000.0f }, { "delayType", 0.0f }, { "delaySync", 1.0f }, { "delayDiv", 4.0f }, { "delayFeedback", 0.45f }, { "delayMix", 0.097f }, { "delayDuck", 55.0f }, { "delayDrive", 40.0f }, { "gateThr", -50.0f }, { "c76In", 48.0f }, { "c76Ratio", 1.0f }, { "c76Atk", 0.08f }, { "c76Rel", 250.0f }, { "densAmt", 12.0f }, { "busThr", -10.0f }, { "busRatioSel", 1.0f }, { "sfxTape", 1.0f }, { "sfxTapeMix", 0.4f }, { "airMid", 22.0f }, { "airHigh", 30.0f }, { "eqHighFreq", 10000.0f }, { "eqHighGain", 2.0f }, { "deessAmount", 55.0f }, { "deessFreq", 9000.0f }, { "eqLowOn", 1.0f }, { "eqLowType", 0.0f }, { "eqLowFreq", 141.0f }, { "eqLowQ", 1.2f }, { "eqLowGain", -1.5f }, { "eqLoMidOn", 1.0f }, { "eqLoMidType", 0.0f }, { "eqLoMidFreq", 283.0f }, { "eqLoMidQ", 1.2f }, { "eqLoMidGain", -4.0f }, { "eqMidOn", 1.0f }, { "eqMidType", 0.0f }, { "eqMidFreq", 566.0f }, { "eqMidQ", 1.2f }, { "eqMidGain", -1.0f }, { "eqHiMidOn", 1.0f }, { "eqHiMidType", 0.0f }, { "eqHiMidFreq", 1131.0f }, { "eqHiMidQ", 1.2f }, { "eqHiMidGain", 3.0f }, { "eqPresOn", 1.0f }, { "eqPresType", 0.0f }, { "eqPresFreq", 2263.0f }, { "eqPresQ", 1.2f }, { "eqPresGain", 0.9f }, { "eqX1On", 1.0f }, { "eqX1Type", 0.0f }, { "eqX1Freq", 4525.0f }, { "eqX1Q", 1.2f }, { "eqX1Gain", 3.0f }, { "eqX2On", 1.0f }, { "eqX2Type", 0.0f }, { "eqX2Freq", 9051.0f }, { "eqX2Q", 1.2f }, { "eqX2Gain", -3.0f }, { "reverbLow", 250.0f }, { "delayLow", 250.0f }, { "laGain", 30.0f }, { "laPeak", 44.2f } } },
         { "AFTERTHOUGHT", { { "output", -1.0f }, { "hpfOn", 1.0f }, { "hpfFreq", 120.0f }, { "hpfSlope", 1.0f }, { "lpfOn", 0.0f }, { "gateBypass", 1.0f }, { "deessOn", 1.0f }, { "c76On", 1.0f }, { "laOn", 1.0f }, { "pultOn", 1.0f }, { "densOn", 0.0f }, { "vtOn", 0.0f }, { "busOn", 0.0f }, { "airOn", 1.0f }, { "delayOn", 0.0f }, { "reverbOn", 1.0f }, { "sfxOn", 1.0f }, { "sfxDry", 1.0f }, { "stackOn", 1.0f }, { "reverbType", 0.0f }, { "reverbDecay", 0.364f }, { "reverbSize", 0.7f }, { "reverbMix", 0.14f }, { "reverbPre", 15.0f }, { "stackVoices", 0.0f }, { "stackWidth", 55.0f }, { "stackMix", 25.0f }, { "stackDetune", 7.0f }, { "stackTime", 12.0f }, { "stackLow", 250.0f }, { "c76In", 46.0f }, { "c76Ratio", 0.0f }, { "c76Atk", 0.08f }, { "c76Rel", 350.0f }, { "laPeak", 50.0f }, { "laGain", 38.0f }, { "pultHiFreq", 5.0f }, { "pultHiBoost", 4.0f }, { "pultHiBw", 5.0f }, { "eqLoMidFreq", 300.0f }, { "eqLoMidGain", -2.0f }, { "eqLoMidQ", 1.0f }, { "eqHiMidFreq", 2500.0f }, { "eqHiMidGain", 1.5f }, { "eqHiMidQ", 1.0f }, { "eqHighFreq", 8000.0f }, { "eqHighGain", 2.5f }, { "sfxTape", 1.0f }, { "sfxTapeMix", 0.5f }, { "deessAmount", 45.0f }, { "deessFreq", 7000.0f }, { "reverbLow", 250.0f }, { "eqHighOn", 1.0f }, { "eqHighType", 2.0f }, { "eqHighQ", 0.7f }, { "airMid", 15.0f }, { "airHigh", 20.0f } } },
         // trap de los TikTok de @po9t.mp3
-        { "VAMP", { { "output", 1.3f }, { "hpfOn", 1.0f }, { "hpfFreq", 120.0f }, { "hpfSlope", 1.0f }, { "lpfOn", 0.0f }, { "gateBypass", 1.0f }, { "deessOn", 1.0f }, { "c76On", 1.0f }, { "laOn", 1.0f }, { "pultOn", 0.0f }, { "densOn", 0.0f }, { "vtOn", 0.0f }, { "busOn", 0.0f }, { "airOn", 1.0f }, { "delayOn", 1.0f }, { "reverbOn", 1.0f }, { "sfxOn", 1.0f }, { "sfxDry", 1.0f }, { "stackOn", 0.0f }, { "reverbType", 6.0f }, { "reverbDecay", 0.754f }, { "reverbSize", 1.0f }, { "reverbMix", 0.063f }, { "reverbPre", 10.0f }, { "delayType", 2.0f }, { "delaySync", 1.0f }, { "delayDiv", 4.0f }, { "delayFeedback", 0.3f }, { "delayMix", 0.04f }, { "delayDuck", 55.0f }, { "c76Ratio", 4.0f }, { "c76In", 52.0f }, { "c76Atk", 0.08f }, { "c76Rel", 300.0f }, { "laPeak", 53.0f }, { "laGain", 35.0f }, { "airMid", 19.0f }, { "airHigh", 20.0f }, { "sfxWide", 1.0f }, { "sfxWideMix", 0.154f }, { "deessAmount", 55.0f }, { "deessFreq", 6900.0f }, { "eqLowOn", 1.0f }, { "eqLowType", 0.0f }, { "eqLowFreq", 141.0f }, { "eqLowQ", 1.2f }, { "eqLowGain", -1.5f }, { "eqLoMidOn", 1.0f }, { "eqLoMidType", 0.0f }, { "eqLoMidFreq", 283.0f }, { "eqLoMidQ", 1.2f }, { "eqLoMidGain", -3.9f }, { "eqMidOn", 1.0f }, { "eqMidType", 0.0f }, { "eqMidFreq", 566.0f }, { "eqMidQ", 1.2f }, { "eqMidGain", -1.0f }, { "eqHiMidOn", 1.0f }, { "eqHiMidType", 0.0f }, { "eqHiMidFreq", 1131.0f }, { "eqHiMidQ", 1.2f }, { "eqHiMidGain", 3.0f }, { "eqPresOn", 1.0f }, { "eqPresType", 0.0f }, { "eqPresFreq", 2263.0f }, { "eqPresQ", 1.2f }, { "eqPresGain", 2.6f }, { "eqX1On", 1.0f }, { "eqX1Type", 0.0f }, { "eqX1Freq", 4525.0f }, { "eqX1Q", 1.2f }, { "eqX1Gain", -1.5f }, { "eqX2On", 1.0f }, { "eqX2Type", 0.0f }, { "eqX2Freq", 9051.0f }, { "eqX2Q", 1.2f }, { "eqX2Gain", 0.3f }, { "reverbLow", 250.0f }, { "delayLow", 250.0f }, { "eqHighOn", 1.0f }, { "eqHighType", 2.0f }, { "eqHighFreq", 8000.0f }, { "eqHighGain", 2.5f }, { "eqHighQ", 0.7f } } },
+        { "VAMP", { { "output", 1.4f }, { "hpfOn", 1.0f }, { "hpfFreq", 120.0f }, { "hpfSlope", 1.0f }, { "lpfOn", 0.0f }, { "gateBypass", 1.0f }, { "deessOn", 1.0f }, { "c76On", 1.0f }, { "laOn", 1.0f }, { "pultOn", 0.0f }, { "densOn", 0.0f }, { "vtOn", 0.0f }, { "busOn", 0.0f }, { "airOn", 1.0f }, { "delayOn", 1.0f }, { "reverbOn", 1.0f }, { "sfxOn", 1.0f }, { "sfxDry", 1.0f }, { "stackOn", 0.0f }, { "reverbType", 6.0f }, { "reverbDecay", 0.754f }, { "reverbSize", 1.0f }, { "reverbMix", 0.063f }, { "reverbPre", 10.0f }, { "delayType", 2.0f }, { "delaySync", 1.0f }, { "delayDiv", 4.0f }, { "delayFeedback", 0.3f }, { "delayMix", 0.04f }, { "delayDuck", 55.0f }, { "c76Ratio", 4.0f }, { "c76In", 52.0f }, { "c76Atk", 0.08f }, { "c76Rel", 300.0f }, { "laPeak", 53.0f }, { "laGain", 35.0f }, { "airMid", 19.0f }, { "airHigh", 20.0f }, { "sfxWide", 1.0f }, { "sfxWideMix", 0.154f }, { "deessAmount", 55.0f }, { "deessFreq", 6900.0f }, { "eqLowOn", 1.0f }, { "eqLowType", 0.0f }, { "eqLowFreq", 141.0f }, { "eqLowQ", 1.2f }, { "eqLowGain", -1.5f }, { "eqLoMidOn", 1.0f }, { "eqLoMidType", 0.0f }, { "eqLoMidFreq", 283.0f }, { "eqLoMidQ", 1.2f }, { "eqLoMidGain", -3.9f }, { "eqMidOn", 1.0f }, { "eqMidType", 0.0f }, { "eqMidFreq", 566.0f }, { "eqMidQ", 1.2f }, { "eqMidGain", -1.0f }, { "eqHiMidOn", 1.0f }, { "eqHiMidType", 0.0f }, { "eqHiMidFreq", 1131.0f }, { "eqHiMidQ", 1.2f }, { "eqHiMidGain", 3.0f }, { "eqPresOn", 1.0f }, { "eqPresType", 0.0f }, { "eqPresFreq", 2263.0f }, { "eqPresQ", 1.2f }, { "eqPresGain", 2.6f }, { "eqX1On", 1.0f }, { "eqX1Type", 0.0f }, { "eqX1Freq", 4525.0f }, { "eqX1Q", 1.2f }, { "eqX1Gain", -1.5f }, { "eqX2On", 1.0f }, { "eqX2Type", 0.0f }, { "eqX2Freq", 9051.0f }, { "eqX2Q", 1.2f }, { "eqX2Gain", 0.3f }, { "reverbLow", 250.0f }, { "delayLow", 250.0f }, { "eqHighOn", 1.0f }, { "eqHighType", 2.0f }, { "eqHighFreq", 8000.0f }, { "eqHighGain", 2.5f }, { "eqHighQ", 0.7f } } },
         { "X MAN", { { "output", -2.9f }, { "hpfOn", 1.0f }, { "hpfFreq", 150.0f }, { "hpfSlope", 1.0f }, { "lpfOn", 0.0f }, { "gateBypass", 1.0f }, { "deessOn", 1.0f }, { "c76On", 1.0f }, { "laOn", 1.0f }, { "pultOn", 0.0f }, { "densOn", 0.0f }, { "vtOn", 0.0f }, { "busOn", 0.0f }, { "airOn", 1.0f }, { "delayOn", 1.0f }, { "reverbOn", 1.0f }, { "sfxOn", 1.0f }, { "sfxDry", 1.0f }, { "stackOn", 1.0f }, { "reverbType", 1.0f }, { "reverbDecay", 0.102f }, { "reverbSize", 0.7f }, { "reverbMix", 0.123f }, { "reverbPre", 10.0f }, { "delayType", 3.0f }, { "delaySync", 1.0f }, { "delayDiv", 4.0f }, { "delayFeedback", 0.35f }, { "delayMix", 0.138f }, { "delayDuck", 55.0f }, { "stackVoices", 0.0f }, { "stackWidth", 100.0f }, { "stackMix", 24.745f }, { "stackDetune", 13.0f }, { "stackTime", 12.0f }, { "stackLow", 250.0f }, { "c76Ratio", 0.0f }, { "c76In", 53.8f }, { "c76Atk", 0.08f }, { "c76Rel", 120.0f }, { "eqHighFreq", 8000.0f }, { "eqHighGain", 5.0f }, { "deessAmount", 50.0f }, { "deessFreq", 7000.0f }, { "eqLowOn", 1.0f }, { "eqLowType", 0.0f }, { "eqLowFreq", 141.0f }, { "eqLowQ", 1.2f }, { "eqLowGain", -1.5f }, { "eqLoMidOn", 1.0f }, { "eqLoMidType", 0.0f }, { "eqLoMidFreq", 283.0f }, { "eqLoMidQ", 1.2f }, { "eqLoMidGain", -1.0f }, { "eqMidOn", 1.0f }, { "eqMidType", 0.0f }, { "eqMidFreq", 566.0f }, { "eqMidQ", 1.2f }, { "eqMidGain", -1.0f }, { "eqHiMidOn", 1.0f }, { "eqHiMidType", 0.0f }, { "eqHiMidFreq", 1131.0f }, { "eqHiMidQ", 1.2f }, { "eqHiMidGain", 0.1f }, { "eqPresOn", 1.0f }, { "eqPresType", 0.0f }, { "eqPresFreq", 2263.0f }, { "eqPresQ", 1.2f }, { "eqPresGain", 4.5f }, { "eqX1On", 1.0f }, { "eqX1Type", 0.0f }, { "eqX1Freq", 4525.0f }, { "eqX1Q", 1.2f }, { "eqX1Gain", 1.1f }, { "eqX2On", 1.0f }, { "eqX2Type", 0.0f }, { "eqX2Freq", 9051.0f }, { "eqX2Q", 1.2f }, { "eqX2Gain", 2.0f }, { "reverbLow", 250.0f }, { "delayLow", 250.0f }, { "eqHighOn", 1.0f }, { "eqHighType", 2.0f }, { "eqHighQ", 0.7f }, { "airMid", 15.0f }, { "airHigh", 20.0f }, { "laGain", 30.0f }, { "laPeak", 38.6f } } },
         { "NO STYLIST", { { "output", -0.7f }, { "hpfOn", 1.0f }, { "hpfFreq", 120.0f }, { "hpfSlope", 1.0f }, { "lpfOn", 0.0f }, { "gateBypass", 1.0f }, { "deessOn", 1.0f }, { "c76On", 1.0f }, { "laOn", 1.0f }, { "pultOn", 0.0f }, { "densOn", 0.0f }, { "vtOn", 0.0f }, { "busOn", 0.0f }, { "airOn", 1.0f }, { "delayOn", 1.0f }, { "reverbOn", 1.0f }, { "sfxOn", 1.0f }, { "sfxDry", 1.0f }, { "stackOn", 1.0f }, { "reverbType", 4.0f }, { "reverbDecay", 0.478f }, { "reverbSize", 1.0f }, { "reverbMix", 0.252f }, { "reverbPre", 27.0f }, { "reverbLow", 410.0f }, { "reverbHigh", 7390.0f }, { "delayType", 3.0f }, { "delaySync", 1.0f }, { "delayDiv", 4.0f }, { "delayFeedback", 0.35f }, { "delayMix", 0.133f }, { "delayDuck", 55.0f }, { "stackVoices", 0.0f }, { "stackWidth", 100.0f }, { "stackMix", 18.344f }, { "stackDetune", 13.0f }, { "stackTime", 12.0f }, { "stackLow", 250.0f }, { "laPeak", 54.2f }, { "laGain", 30.0f }, { "eqHighFreq", 8000.0f }, { "eqHighGain", 3.0f }, { "deessAmount", 70.0f }, { "deessFreq", 4600.0f }, { "eqLowOn", 1.0f }, { "eqLowType", 0.0f }, { "eqLowFreq", 141.0f }, { "eqLowQ", 1.2f }, { "eqLowGain", -1.5f }, { "eqLoMidOn", 1.0f }, { "eqLoMidType", 0.0f }, { "eqLoMidFreq", 283.0f }, { "eqLoMidQ", 1.2f }, { "eqLoMidGain", -1.0f }, { "eqMidOn", 1.0f }, { "eqMidType", 0.0f }, { "eqMidFreq", 566.0f }, { "eqMidQ", 1.2f }, { "eqMidGain", -1.7f }, { "eqHiMidOn", 1.0f }, { "eqHiMidType", 0.0f }, { "eqHiMidFreq", 1131.0f }, { "eqHiMidQ", 1.2f }, { "eqHiMidGain", -2.6f }, { "eqPresOn", 1.0f }, { "eqPresType", 0.0f }, { "eqPresFreq", 2263.0f }, { "eqPresQ", 1.2f }, { "eqPresGain", 1.5f }, { "eqX1On", 1.0f }, { "eqX1Type", 0.0f }, { "eqX1Freq", 4525.0f }, { "eqX1Q", 1.2f }, { "eqX1Gain", 4.5f }, { "eqX2On", 1.0f }, { "eqX2Type", 0.0f }, { "eqX2Freq", 9051.0f }, { "eqX2Q", 1.2f }, { "eqX2Gain", 5.0f }, { "delayLow", 250.0f }, { "eqHighOn", 1.0f }, { "eqHighType", 2.0f }, { "eqHighQ", 0.7f }, { "airMid", 15.0f }, { "airHigh", 20.0f }, { "c76Ratio", 0.0f }, { "c76Rel", 150.0f }, { "c76Atk", 0.08f }, { "c76In", 62.0f } } },
         { "XO TOUR", { { "output", -3.2f }, { "hpfOn", 1.0f }, { "hpfFreq", 120.0f }, { "hpfSlope", 1.0f }, { "lpfOn", 0.0f }, { "gateBypass", 1.0f }, { "deessOn", 1.0f }, { "c76On", 1.0f }, { "laOn", 1.0f }, { "pultOn", 0.0f }, { "densOn", 1.0f }, { "vtOn", 0.0f }, { "busOn", 0.0f }, { "airOn", 1.0f }, { "delayOn", 1.0f }, { "reverbOn", 1.0f }, { "sfxOn", 1.0f }, { "sfxDry", 1.0f }, { "stackOn", 1.0f }, { "reverbType", 4.0f }, { "reverbDecay", 0.478f }, { "reverbSize", 1.0f }, { "reverbMix", 0.089f }, { "reverbPre", 27.0f }, { "reverbLow", 410.0f }, { "reverbHigh", 7390.0f }, { "delayType", 3.0f }, { "delaySync", 1.0f }, { "delayDiv", 4.0f }, { "delayFeedback", 0.35f }, { "delayMix", 0.05f }, { "delayDuck", 55.0f }, { "stackVoices", 0.0f }, { "stackWidth", 100.0f }, { "stackMix", 11.486f }, { "stackDetune", 13.0f }, { "stackTime", 12.0f }, { "stackLow", 250.0f }, { "c76Ratio", 1.0f }, { "c76In", 52.0f }, { "c76Atk", 0.08f }, { "c76Rel", 200.0f }, { "densAmt", 14.0f }, { "sfxRadio", 1.0f }, { "sfxRadioMix", 0.08f }, { "deessAmount", 65.0f }, { "deessFreq", 4600.0f }, { "eqLowOn", 1.0f }, { "eqLowType", 0.0f }, { "eqLowFreq", 141.0f }, { "eqLowQ", 1.2f }, { "eqLowGain", -1.5f }, { "eqLoMidOn", 1.0f }, { "eqLoMidType", 0.0f }, { "eqLoMidFreq", 283.0f }, { "eqLoMidQ", 1.2f }, { "eqLoMidGain", -2.1f }, { "eqMidOn", 1.0f }, { "eqMidType", 0.0f }, { "eqMidFreq", 566.0f }, { "eqMidQ", 1.2f }, { "eqMidGain", -1.0f }, { "eqHiMidOn", 1.0f }, { "eqHiMidType", 0.0f }, { "eqHiMidFreq", 1131.0f }, { "eqHiMidQ", 1.2f }, { "eqHiMidGain", 1.4f }, { "eqPresOn", 1.0f }, { "eqPresType", 0.0f }, { "eqPresFreq", 2263.0f }, { "eqPresQ", 1.2f }, { "eqPresGain", -1.5f }, { "eqX1On", 1.0f }, { "eqX1Type", 0.0f }, { "eqX1Freq", 4525.0f }, { "eqX1Q", 1.2f }, { "eqX1Gain", 4.3f }, { "eqX2On", 1.0f }, { "eqX2Type", 0.0f }, { "eqX2Freq", 9051.0f }, { "eqX2Q", 1.2f }, { "eqX2Gain", 5.0f }, { "delayLow", 250.0f }, { "eqHighOn", 1.0f }, { "eqHighType", 2.0f }, { "eqHighFreq", 8000.0f }, { "eqHighGain", 2.5f }, { "eqHighQ", 0.7f }, { "airMid", 15.0f }, { "airHigh", 20.0f }, { "laGain", 30.0f }, { "laPeak", 39.6f } } },
@@ -1975,7 +2064,7 @@ const std::vector<OhRightVoxAudioProcessor::FactoryPreset>& OhRightVoxAudioProce
         { "TWENTIES", { { "output", -3.7f }, { "hpfOn", 1.0f }, { "hpfFreq", 120.0f }, { "hpfSlope", 1.0f }, { "lpfOn", 0.0f }, { "gateBypass", 1.0f }, { "deessOn", 1.0f }, { "c76On", 1.0f }, { "laOn", 1.0f }, { "pultOn", 0.0f }, { "densOn", 0.0f }, { "vtOn", 0.0f }, { "busOn", 0.0f }, { "airOn", 1.0f }, { "delayOn", 0.0f }, { "reverbOn", 1.0f }, { "sfxOn", 1.0f }, { "sfxDry", 1.0f }, { "stackOn", 1.0f }, { "reverbType", 0.0f }, { "reverbDecay", 0.469f }, { "reverbSize", 0.7f }, { "reverbMix", 0.075f }, { "reverbPre", 60.0f }, { "reverbLow", 650.0f }, { "reverbHigh", 15000.0f }, { "stackVoices", 0.0f }, { "stackWidth", 70.0f }, { "stackMix", 43.035f }, { "stackDetune", 9.0f }, { "stackTime", 12.0f }, { "stackLow", 250.0f }, { "laPeak", 55.0f }, { "laGain", 40.0f }, { "eqHighFreq", 8000.0f }, { "eqHighGain", 2.5f }, { "deessAmount", 55.0f }, { "deessFreq", 6950.0f }, { "eqLowOn", 1.0f }, { "eqLowType", 0.0f }, { "eqLowFreq", 141.0f }, { "eqLowQ", 1.2f }, { "eqLowGain", -1.5f }, { "eqLoMidOn", 1.0f }, { "eqLoMidType", 0.0f }, { "eqLoMidFreq", 283.0f }, { "eqLoMidQ", 1.2f }, { "eqLoMidGain", -1.0f }, { "eqMidOn", 1.0f }, { "eqMidType", 0.0f }, { "eqMidFreq", 566.0f }, { "eqMidQ", 1.2f }, { "eqMidGain", -1.0f }, { "eqHiMidOn", 1.0f }, { "eqHiMidType", 0.0f }, { "eqHiMidFreq", 1131.0f }, { "eqHiMidQ", 1.2f }, { "eqHiMidGain", 3.0f }, { "eqPresOn", 1.0f }, { "eqPresType", 0.0f }, { "eqPresFreq", 2263.0f }, { "eqPresQ", 1.2f }, { "eqPresGain", 4.5f }, { "eqX1On", 1.0f }, { "eqX1Type", 0.0f }, { "eqX1Freq", 4525.0f }, { "eqX1Q", 1.2f }, { "eqX1Gain", 0.4f }, { "eqX2On", 1.0f }, { "eqX2Type", 0.0f }, { "eqX2Freq", 9051.0f }, { "eqX2Q", 1.2f }, { "eqX2Gain", 0.6f }, { "eqHighOn", 1.0f }, { "eqHighType", 2.0f }, { "eqHighQ", 0.7f }, { "airMid", 15.0f }, { "airHigh", 20.0f }, { "c76Ratio", 0.0f }, { "c76Rel", 150.0f }, { "c76Atk", 0.08f }, { "c76In", 62.0f } } },
         { "ACT II", { { "output", -3.1f }, { "hpfOn", 1.0f }, { "hpfFreq", 120.0f }, { "hpfSlope", 1.0f }, { "lpfOn", 0.0f }, { "gateBypass", 1.0f }, { "deessOn", 1.0f }, { "c76On", 1.0f }, { "laOn", 1.0f }, { "pultOn", 0.0f }, { "densOn", 0.0f }, { "vtOn", 0.0f }, { "busOn", 0.0f }, { "airOn", 1.0f }, { "delayOn", 1.0f }, { "reverbOn", 1.0f }, { "sfxOn", 1.0f }, { "sfxDry", 1.0f }, { "stackOn", 0.0f }, { "reverbType", 2.0f }, { "reverbDecay", 1.0f }, { "reverbSize", 0.7f }, { "reverbMix", 0.16f }, { "reverbPre", 10.0f }, { "reverbLow", 750.0f }, { "reverbHigh", 6000.0f }, { "delayType", 2.0f }, { "delaySync", 1.0f }, { "delayDiv", 4.0f }, { "delayFeedback", 0.3f }, { "delayMix", 0.1f }, { "delayDuck", 70.0f }, { "laPeak", 50.0f }, { "laGain", 40.0f }, { "c76Ratio", 0.0f }, { "c76In", 57.5f }, { "deessAmount", 55.0f }, { "deessFreq", 8000.0f }, { "deessHarsh", 30.0f }, { "eqLowOn", 1.0f }, { "eqLowType", 0.0f }, { "eqLowFreq", 141.0f }, { "eqLowQ", 1.2f }, { "eqLowGain", -1.5f }, { "eqLoMidOn", 1.0f }, { "eqLoMidType", 0.0f }, { "eqLoMidFreq", 283.0f }, { "eqLoMidQ", 1.2f }, { "eqLoMidGain", -1.0f }, { "eqMidOn", 1.0f }, { "eqMidType", 0.0f }, { "eqMidFreq", 566.0f }, { "eqMidQ", 1.2f }, { "eqMidGain", -1.0f }, { "eqHiMidOn", 1.0f }, { "eqHiMidType", 0.0f }, { "eqHiMidFreq", 1131.0f }, { "eqHiMidQ", 1.2f }, { "eqHiMidGain", -3.0f }, { "eqPresOn", 1.0f }, { "eqPresType", 0.0f }, { "eqPresFreq", 2263.0f }, { "eqPresQ", 1.2f }, { "eqPresGain", -0.2f }, { "eqX1On", 1.0f }, { "eqX1Type", 0.0f }, { "eqX1Freq", 4525.0f }, { "eqX1Q", 1.2f }, { "eqX1Gain", 2.4f }, { "eqX2On", 1.0f }, { "eqX2Type", 0.0f }, { "eqX2Freq", 9051.0f }, { "eqX2Q", 1.2f }, { "eqX2Gain", 2.9f }, { "delayLow", 250.0f }, { "eqHighOn", 1.0f }, { "eqHighType", 2.0f }, { "eqHighFreq", 8000.0f }, { "eqHighGain", 2.5f }, { "eqHighQ", 0.7f }, { "airMid", 15.0f }, { "airHigh", 20.0f }, { "c76Atk", 0.08f } } },
         { "BASED", { { "output", -3.1f }, { "hpfOn", 1.0f }, { "hpfFreq", 120.0f }, { "hpfSlope", 1.0f }, { "lpfOn", 0.0f }, { "gateBypass", 1.0f }, { "deessOn", 1.0f }, { "c76On", 1.0f }, { "laOn", 1.0f }, { "pultOn", 0.0f }, { "densOn", 0.0f }, { "vtOn", 0.0f }, { "busOn", 0.0f }, { "airOn", 1.0f }, { "delayOn", 0.0f }, { "reverbOn", 0.0f }, { "sfxOn", 1.0f }, { "sfxDry", 1.0f }, { "stackOn", 0.0f }, { "laPeak", 55.0f }, { "laGain", 40.0f }, { "eqPresFreq", 6000.0f }, { "eqPresGain", 2.5f }, { "eqPresQ", 0.8f }, { "deessAmount", 55.0f }, { "deessFreq", 5500.0f }, { "eqHighOn", 1.0f }, { "eqHighType", 2.0f }, { "eqHighFreq", 8000.0f }, { "eqHighGain", 2.5f }, { "eqHighQ", 0.7f }, { "airMid", 15.0f }, { "airHigh", 20.0f }, { "c76Ratio", 0.0f }, { "c76Rel", 150.0f }, { "c76Atk", 0.08f }, { "c76In", 58.8f } } },
-        { "CAMO", { { "output", -1.0f }, { "hpfOn", 1.0f }, { "hpfFreq", 120.0f }, { "hpfSlope", 1.0f }, { "lpfOn", 0.0f }, { "gateBypass", 1.0f }, { "deessOn", 1.0f }, { "c76On", 1.0f }, { "laOn", 1.0f }, { "pultOn", 0.0f }, { "densOn", 1.0f }, { "vtOn", 0.0f }, { "busOn", 0.0f }, { "airOn", 1.0f }, { "delayOn", 0.0f }, { "reverbOn", 1.0f }, { "sfxOn", 1.0f }, { "sfxDry", 1.0f }, { "stackOn", 0.0f }, { "reverbType", 4.0f }, { "reverbDecay", 0.126f }, { "reverbSize", 1.0f }, { "reverbMix", 0.2f }, { "reverbPre", 28.0f }, { "reverbLow", 410.0f }, { "reverbHigh", 9400.0f }, { "c76Ratio", 0.0f }, { "c76In", 48.0f }, { "c76Atk", 0.08f }, { "c76Rel", 300.0f }, { "densAmt", 10.0f }, { "eqLoMidFreq", 250.0f }, { "eqLoMidGain", 1.5f }, { "eqLoMidQ", 0.9f }, { "eqHighFreq", 8000.0f }, { "eqHighGain", 2.5f }, { "deessAmount", 50.0f }, { "deessFreq", 7000.0f }, { "eqHighOn", 1.0f }, { "eqHighType", 2.0f }, { "eqHighQ", 0.7f }, { "airMid", 15.0f }, { "airHigh", 20.0f }, { "laGain", 30.0f }, { "laPeak", 47.2f } } },
+        { "CAMO", { { "output", -0.9f }, { "hpfOn", 1.0f }, { "hpfFreq", 120.0f }, { "hpfSlope", 1.0f }, { "lpfOn", 0.0f }, { "gateBypass", 1.0f }, { "deessOn", 1.0f }, { "c76On", 1.0f }, { "laOn", 1.0f }, { "pultOn", 0.0f }, { "densOn", 1.0f }, { "vtOn", 0.0f }, { "busOn", 0.0f }, { "airOn", 1.0f }, { "delayOn", 0.0f }, { "reverbOn", 1.0f }, { "sfxOn", 1.0f }, { "sfxDry", 1.0f }, { "stackOn", 0.0f }, { "reverbType", 4.0f }, { "reverbDecay", 0.126f }, { "reverbSize", 1.0f }, { "reverbMix", 0.2f }, { "reverbPre", 28.0f }, { "reverbLow", 410.0f }, { "reverbHigh", 9400.0f }, { "c76Ratio", 0.0f }, { "c76In", 48.0f }, { "c76Atk", 0.08f }, { "c76Rel", 300.0f }, { "densAmt", 10.0f }, { "eqLoMidFreq", 250.0f }, { "eqLoMidGain", 1.5f }, { "eqLoMidQ", 0.9f }, { "eqHighFreq", 8000.0f }, { "eqHighGain", 2.5f }, { "deessAmount", 50.0f }, { "deessFreq", 7000.0f }, { "eqHighOn", 1.0f }, { "eqHighType", 2.0f }, { "eqHighQ", 0.7f }, { "airMid", 15.0f }, { "airHigh", 20.0f }, { "laGain", 30.0f }, { "laPeak", 47.2f } } },
         { "2093", { { "output", 1.5f }, { "hpfOn", 1.0f }, { "hpfFreq", 120.0f }, { "hpfSlope", 1.0f }, { "lpfOn", 0.0f }, { "gateBypass", 1.0f }, { "deessOn", 1.0f }, { "c76On", 1.0f }, { "laOn", 1.0f }, { "pultOn", 0.0f }, { "densOn", 0.0f }, { "vtOn", 0.0f }, { "busOn", 0.0f }, { "airOn", 1.0f }, { "delayOn", 0.0f }, { "reverbOn", 1.0f }, { "sfxOn", 1.0f }, { "sfxDry", 1.0f }, { "stackOn", 0.0f }, { "reverbType", 4.0f }, { "reverbDecay", 0.696f }, { "reverbSize", 1.0f }, { "reverbMix", 0.181f }, { "reverbPre", 27.0f }, { "reverbLow", 410.0f }, { "reverbHigh", 7390.0f }, { "laPeak", 70.0f }, { "laGain", 40.0f }, { "airMid", 33.0f }, { "airHigh", 40.0f }, { "sfxFlange", 1.0f }, { "sfxFlangeMix", 0.2f }, { "sfxP3", 0.2f }, { "deessAmount", 50.0f }, { "deessFreq", 7000.0f }, { "eqLowOn", 1.0f }, { "eqLowType", 0.0f }, { "eqLowFreq", 141.0f }, { "eqLowQ", 1.2f }, { "eqLowGain", -1.5f }, { "eqLoMidOn", 1.0f }, { "eqLoMidType", 0.0f }, { "eqLoMidFreq", 283.0f }, { "eqLoMidQ", 1.2f }, { "eqLoMidGain", -1.0f }, { "eqMidOn", 1.0f }, { "eqMidType", 0.0f }, { "eqMidFreq", 566.0f }, { "eqMidQ", 1.2f }, { "eqMidGain", -1.0f }, { "eqHiMidOn", 1.0f }, { "eqHiMidType", 0.0f }, { "eqHiMidFreq", 1131.0f }, { "eqHiMidQ", 1.2f }, { "eqHiMidGain", -3.0f }, { "eqPresOn", 1.0f }, { "eqPresType", 0.0f }, { "eqPresFreq", 2263.0f }, { "eqPresQ", 1.2f }, { "eqPresGain", 1.7f }, { "eqX1On", 1.0f }, { "eqX1Type", 0.0f }, { "eqX1Freq", 4525.0f }, { "eqX1Q", 1.2f }, { "eqX1Gain", -1.5f }, { "eqX2On", 1.0f }, { "eqX2Type", 0.0f }, { "eqX2Freq", 9051.0f }, { "eqX2Q", 1.2f }, { "eqX2Gain", 0.4f }, { "eqHighOn", 1.0f }, { "eqHighType", 2.0f }, { "eqHighFreq", 8000.0f }, { "eqHighGain", 2.5f }, { "eqHighQ", 0.7f }, { "c76Ratio", 0.0f }, { "c76Rel", 150.0f }, { "c76Atk", 0.08f }, { "c76In", 62.0f } } },
         { "ABSTRACT", { { "output", -1.9f }, { "hpfOn", 1.0f }, { "hpfFreq", 150.0f }, { "hpfSlope", 1.0f }, { "lpfOn", 0.0f }, { "gateBypass", 1.0f }, { "deessOn", 1.0f }, { "c76On", 1.0f }, { "laOn", 1.0f }, { "pultOn", 0.0f }, { "densOn", 0.0f }, { "vtOn", 1.0f }, { "busOn", 0.0f }, { "airOn", 1.0f }, { "delayOn", 1.0f }, { "reverbOn", 0.0f }, { "sfxOn", 1.0f }, { "sfxDry", 1.0f }, { "stackOn", 0.0f }, { "delayType", 2.0f }, { "delaySync", 1.0f }, { "delayDiv", 7.0f }, { "delayFeedback", 0.3f }, { "delayMix", 0.12f }, { "delayDuck", 65.0f }, { "c76Ratio", 0.0f }, { "c76In", 48.0f }, { "laPeak", 49.8f }, { "laGain", 35.0f }, { "vtIn", 3.0f }, { "sfxChorus", 1.0f }, { "sfxChorusMix", 0.15f }, { "eqLoMidFreq", 200.0f }, { "eqLoMidGain", 1.0f }, { "eqLoMidQ", 0.9f }, { "eqPresFreq", 3000.0f }, { "eqPresGain", 1.5f }, { "eqPresQ", 1.0f }, { "deessAmount", 55.0f }, { "deessFreq", 8000.0f }, { "deessHarsh", 30.0f }, { "delayLow", 250.0f }, { "eqHighOn", 1.0f }, { "eqHighType", 2.0f }, { "eqHighFreq", 8000.0f }, { "eqHighGain", 2.5f }, { "eqHighQ", 0.7f }, { "airMid", 15.0f }, { "airHigh", 20.0f }, { "c76Atk", 0.08f } } },
         { "CRYBABY", { { "output", -0.8f }, { "hpfOn", 1.0f }, { "hpfFreq", 120.0f }, { "hpfSlope", 1.0f }, { "lpfOn", 0.0f }, { "gateBypass", 1.0f }, { "deessOn", 1.0f }, { "c76On", 1.0f }, { "laOn", 1.0f }, { "pultOn", 0.0f }, { "densOn", 0.0f }, { "vtOn", 0.0f }, { "busOn", 0.0f }, { "airOn", 1.0f }, { "delayOn", 0.0f }, { "reverbOn", 1.0f }, { "sfxOn", 1.0f }, { "sfxDry", 1.0f }, { "stackOn", 0.0f }, { "reverbType", 2.0f }, { "reverbDecay", 1.0f }, { "reverbSize", 0.7f }, { "reverbMix", 0.186f }, { "reverbPre", 13.0f }, { "reverbLow", 400.0f }, { "reverbHigh", 8300.0f }, { "c76Ratio", 1.0f }, { "c76In", 62.0f }, { "c76Atk", 0.08f }, { "c76Rel", 250.0f }, { "deessAmount", 60.0f }, { "deessFreq", 7000.0f }, { "eqLowOn", 1.0f }, { "eqLowType", 0.0f }, { "eqLowFreq", 141.0f }, { "eqLowQ", 1.2f }, { "eqLowGain", -1.5f }, { "eqLoMidOn", 1.0f }, { "eqLoMidType", 0.0f }, { "eqLoMidFreq", 283.0f }, { "eqLoMidQ", 1.2f }, { "eqLoMidGain", -4.0f }, { "eqMidOn", 1.0f }, { "eqMidType", 0.0f }, { "eqMidFreq", 566.0f }, { "eqMidQ", 1.2f }, { "eqMidGain", -2.3f }, { "eqHiMidOn", 1.0f }, { "eqHiMidType", 0.0f }, { "eqHiMidFreq", 1131.0f }, { "eqHiMidQ", 1.2f }, { "eqHiMidGain", -0.6f }, { "eqPresOn", 1.0f }, { "eqPresType", 0.0f }, { "eqPresFreq", 2263.0f }, { "eqPresQ", 1.2f }, { "eqPresGain", 4.5f }, { "eqX1On", 1.0f }, { "eqX1Type", 0.0f }, { "eqX1Freq", 4525.0f }, { "eqX1Q", 1.2f }, { "eqX1Gain", -1.5f }, { "eqX2On", 1.0f }, { "eqX2Type", 0.0f }, { "eqX2Freq", 9051.0f }, { "eqX2Q", 1.2f }, { "eqX2Gain", 5.0f }, { "eqHighOn", 1.0f }, { "eqHighType", 2.0f }, { "eqHighFreq", 8000.0f }, { "eqHighGain", 2.5f }, { "eqHighQ", 0.7f }, { "airMid", 15.0f }, { "airHigh", 20.0f }, { "laGain", 30.0f }, { "laPeak", 53.4f } } },
@@ -1985,7 +2074,7 @@ const std::vector<OhRightVoxAudioProcessor::FactoryPreset>& OhRightVoxAudioProce
         { "WAY", { { "output", -1.8f }, { "hpfOn", 1.0f }, { "hpfFreq", 120.0f }, { "hpfSlope", 1.0f }, { "lpfOn", 0.0f }, { "gateBypass", 1.0f }, { "deessOn", 1.0f }, { "c76On", 1.0f }, { "laOn", 1.0f }, { "pultOn", 0.0f }, { "densOn", 0.0f }, { "vtOn", 0.0f }, { "busOn", 0.0f }, { "airOn", 1.0f }, { "delayOn", 1.0f }, { "reverbOn", 1.0f }, { "sfxOn", 1.0f }, { "sfxDry", 1.0f }, { "stackOn", 1.0f }, { "reverbType", 6.0f }, { "reverbDecay", 0.862f }, { "reverbSize", 0.7f }, { "reverbMix", 0.118f }, { "reverbPre", 49.0f }, { "reverbLow", 300.0f }, { "reverbHigh", 13000.0f }, { "delayType", 2.0f }, { "delaySync", 1.0f }, { "delayDiv", 4.0f }, { "delayFeedback", 0.25f }, { "delayMix", 0.059f }, { "delayDuck", 70.0f }, { "stackVoices", 0.0f }, { "stackWidth", 90.0f }, { "stackMix", 48.654f }, { "stackDetune", 10.0f }, { "stackTime", 12.0f }, { "stackLow", 250.0f }, { "laPeak", 59.2f }, { "laGain", 38.0f }, { "sfxTape", 1.0f }, { "sfxTapeMix", 0.3f }, { "deessAmount", 60.0f }, { "deessFreq", 6000.0f }, { "eqLowOn", 1.0f }, { "eqLowType", 0.0f }, { "eqLowFreq", 141.0f }, { "eqLowQ", 1.2f }, { "eqLowGain", -1.5f }, { "eqLoMidOn", 1.0f }, { "eqLoMidType", 0.0f }, { "eqLoMidFreq", 283.0f }, { "eqLoMidQ", 1.2f }, { "eqLoMidGain", -1.0f }, { "eqMidOn", 1.0f }, { "eqMidType", 0.0f }, { "eqMidFreq", 566.0f }, { "eqMidQ", 1.2f }, { "eqMidGain", -1.0f }, { "eqHiMidOn", 1.0f }, { "eqHiMidType", 0.0f }, { "eqHiMidFreq", 1131.0f }, { "eqHiMidQ", 1.2f }, { "eqHiMidGain", -2.1f }, { "eqPresOn", 1.0f }, { "eqPresType", 0.0f }, { "eqPresFreq", 2263.0f }, { "eqPresQ", 1.2f }, { "eqPresGain", 4.5f }, { "eqX1On", 1.0f }, { "eqX1Type", 0.0f }, { "eqX1Freq", 4525.0f }, { "eqX1Q", 1.2f }, { "eqX1Gain", 4.5f }, { "eqX2On", 1.0f }, { "eqX2Type", 0.0f }, { "eqX2Freq", 9051.0f }, { "eqX2Q", 1.2f }, { "eqX2Gain", 5.0f }, { "delayLow", 250.0f }, { "eqHighOn", 1.0f }, { "eqHighType", 2.0f }, { "eqHighFreq", 8000.0f }, { "eqHighGain", 2.5f }, { "eqHighQ", 0.7f }, { "airMid", 15.0f }, { "airHigh", 20.0f }, { "c76Ratio", 0.0f }, { "c76Rel", 150.0f }, { "c76Atk", 0.08f }, { "c76In", 62.0f } } },
         { "ASTRO", { { "output", -1.5f }, { "hpfOn", 1.0f }, { "hpfFreq", 120.0f }, { "hpfSlope", 1.0f }, { "lpfOn", 0.0f }, { "gateBypass", 1.0f }, { "deessOn", 1.0f }, { "c76On", 1.0f }, { "laOn", 1.0f }, { "pultOn", 0.0f }, { "densOn", 0.0f }, { "vtOn", 0.0f }, { "busOn", 0.0f }, { "airOn", 1.0f }, { "delayOn", 0.0f }, { "reverbOn", 1.0f }, { "sfxOn", 1.0f }, { "sfxDry", 1.0f }, { "stackOn", 0.0f }, { "reverbType", 0.0f }, { "reverbDecay", 0.235f }, { "reverbSize", 0.7f }, { "reverbMix", 0.266f }, { "reverbPre", 10.0f }, { "laPeak", 55.0f }, { "laGain", 40.0f }, { "sfxTape", 1.0f }, { "sfxTapeMix", 0.3f }, { "deessAmount", 50.0f }, { "deessFreq", 7000.0f }, { "deessBoxy", 30.0f }, { "deessHarsh", 30.0f }, { "eqLowOn", 1.0f }, { "eqLowType", 0.0f }, { "eqLowFreq", 141.0f }, { "eqLowQ", 1.2f }, { "eqLowGain", -1.5f }, { "eqLoMidOn", 1.0f }, { "eqLoMidType", 0.0f }, { "eqLoMidFreq", 283.0f }, { "eqLoMidQ", 1.2f }, { "eqLoMidGain", -1.0f }, { "eqMidOn", 1.0f }, { "eqMidType", 0.0f }, { "eqMidFreq", 566.0f }, { "eqMidQ", 1.2f }, { "eqMidGain", -1.4f }, { "eqHiMidOn", 1.0f }, { "eqHiMidType", 0.0f }, { "eqHiMidFreq", 1131.0f }, { "eqHiMidQ", 1.2f }, { "eqHiMidGain", -1.6f }, { "eqPresOn", 1.0f }, { "eqPresType", 0.0f }, { "eqPresFreq", 2263.0f }, { "eqPresQ", 1.2f }, { "eqPresGain", 4.5f }, { "eqX1On", 1.0f }, { "eqX1Type", 0.0f }, { "eqX1Freq", 4525.0f }, { "eqX1Q", 1.2f }, { "eqX1Gain", 3.5f }, { "eqX2On", 1.0f }, { "eqX2Type", 0.0f }, { "eqX2Freq", 9051.0f }, { "eqX2Q", 1.2f }, { "eqX2Gain", 5.0f }, { "reverbLow", 250.0f }, { "eqHighOn", 1.0f }, { "eqHighType", 2.0f }, { "eqHighFreq", 8000.0f }, { "eqHighGain", 2.5f }, { "eqHighQ", 0.7f }, { "airMid", 15.0f }, { "airHigh", 20.0f }, { "c76Ratio", 0.0f }, { "c76Rel", 150.0f }, { "c76Atk", 0.08f }, { "c76In", 57.5f } } },
         { "DOA", { { "output", -2.0f }, { "hpfOn", 1.0f }, { "hpfFreq", 148.0f }, { "hpfSlope", 1.0f }, { "lpfOn", 0.0f }, { "gateBypass", 1.0f }, { "deessOn", 1.0f }, { "c76On", 1.0f }, { "laOn", 1.0f }, { "pultOn", 0.0f }, { "densOn", 1.0f }, { "vtOn", 0.0f }, { "busOn", 0.0f }, { "airOn", 1.0f }, { "delayOn", 0.0f }, { "reverbOn", 1.0f }, { "sfxOn", 1.0f }, { "sfxDry", 1.0f }, { "stackOn", 0.0f }, { "reverbType", 4.0f }, { "reverbDecay", 0.636f }, { "reverbSize", 1.0f }, { "reverbMix", 0.24f }, { "reverbPre", 15.0f }, { "reverbLow", 410.0f }, { "reverbHigh", 7390.0f }, { "c76Ratio", 1.0f }, { "c76In", 58.8f }, { "c76Atk", 0.08f }, { "c76Rel", 200.0f }, { "densAmt", 12.0f }, { "airMid", 15.0f }, { "airHigh", 20.0f }, { "eqHighFreq", 8000.0f }, { "eqHighGain", 4.8f }, { "deessAmount", 50.0f }, { "deessFreq", 7000.0f }, { "eqLowOn", 1.0f }, { "eqLowType", 0.0f }, { "eqLowFreq", 141.0f }, { "eqLowQ", 1.2f }, { "eqLowGain", -1.5f }, { "eqLoMidOn", 1.0f }, { "eqLoMidType", 0.0f }, { "eqLoMidFreq", 283.0f }, { "eqLoMidQ", 1.2f }, { "eqLoMidGain", -1.0f }, { "eqMidOn", 1.0f }, { "eqMidType", 0.0f }, { "eqMidFreq", 566.0f }, { "eqMidQ", 1.2f }, { "eqMidGain", -1.0f }, { "eqHiMidOn", 1.0f }, { "eqHiMidType", 0.0f }, { "eqHiMidFreq", 1131.0f }, { "eqHiMidQ", 1.2f }, { "eqHiMidGain", -1.3f }, { "eqPresOn", 1.0f }, { "eqPresType", 0.0f }, { "eqPresFreq", 2263.0f }, { "eqPresQ", 1.2f }, { "eqPresGain", 4.5f }, { "eqX1On", 1.0f }, { "eqX1Type", 0.0f }, { "eqX1Freq", 4525.0f }, { "eqX1Q", 1.2f }, { "eqX1Gain", -1.5f }, { "eqX2On", 1.0f }, { "eqX2Type", 0.0f }, { "eqX2Freq", 9051.0f }, { "eqX2Q", 1.2f }, { "eqX2Gain", 5.0f }, { "eqHighOn", 1.0f }, { "eqHighType", 2.0f }, { "eqHighQ", 0.7f }, { "laGain", 30.0f }, { "laPeak", 43.2f } } },
-        { "BLUR", { { "output", -3.3f }, { "hpfOn", 1.0f }, { "hpfFreq", 120.0f }, { "hpfSlope", 1.0f }, { "lpfOn", 0.0f }, { "gateBypass", 1.0f }, { "deessOn", 1.0f }, { "c76On", 1.0f }, { "laOn", 1.0f }, { "pultOn", 1.0f }, { "densOn", 1.0f }, { "vtOn", 0.0f }, { "busOn", 0.0f }, { "airOn", 1.0f }, { "delayOn", 0.0f }, { "reverbOn", 0.0f }, { "sfxOn", 1.0f }, { "sfxDry", 1.0f }, { "stackOn", 0.0f }, { "laPeak", 55.0f }, { "laGain", 40.0f }, { "densAmt", 9.0f }, { "pultHiFreq", 5.0f }, { "pultHiBoost", 3.0f }, { "pultHiBw", 5.0f }, { "airMid", 15.0f }, { "airHigh", 20.0f }, { "eqPresFreq", 12000.0f }, { "eqPresGain", 3.0f }, { "eqPresQ", 0.8f }, { "deessAmount", 50.0f }, { "deessFreq", 7000.0f }, { "eqHighOn", 1.0f }, { "eqHighType", 2.0f }, { "eqHighFreq", 8000.0f }, { "eqHighGain", 2.5f }, { "eqHighQ", 0.7f }, { "c76Ratio", 0.0f }, { "c76Rel", 150.0f }, { "c76Atk", 0.08f }, { "c76In", 62.0f } } },
+        { "BLUR", { { "output", -3.2f }, { "hpfOn", 1.0f }, { "hpfFreq", 120.0f }, { "hpfSlope", 1.0f }, { "lpfOn", 0.0f }, { "gateBypass", 1.0f }, { "deessOn", 1.0f }, { "c76On", 1.0f }, { "laOn", 1.0f }, { "pultOn", 1.0f }, { "densOn", 1.0f }, { "vtOn", 0.0f }, { "busOn", 0.0f }, { "airOn", 1.0f }, { "delayOn", 0.0f }, { "reverbOn", 0.0f }, { "sfxOn", 1.0f }, { "sfxDry", 1.0f }, { "stackOn", 0.0f }, { "laPeak", 55.0f }, { "laGain", 40.0f }, { "densAmt", 9.0f }, { "pultHiFreq", 5.0f }, { "pultHiBoost", 3.0f }, { "pultHiBw", 5.0f }, { "airMid", 15.0f }, { "airHigh", 20.0f }, { "eqPresFreq", 12000.0f }, { "eqPresGain", 3.0f }, { "eqPresQ", 0.8f }, { "deessAmount", 50.0f }, { "deessFreq", 7000.0f }, { "eqHighOn", 1.0f }, { "eqHighType", 2.0f }, { "eqHighFreq", 8000.0f }, { "eqHighGain", 2.5f }, { "eqHighQ", 0.7f }, { "c76Ratio", 0.0f }, { "c76Rel", 150.0f }, { "c76Atk", 0.08f }, { "c76In", 62.0f } } },
         { "DAYDREAM", { { "output", -0.6f }, { "hpfOn", 1.0f }, { "hpfFreq", 120.0f }, { "hpfSlope", 1.0f }, { "lpfOn", 0.0f }, { "gateBypass", 1.0f }, { "deessOn", 1.0f }, { "c76On", 1.0f }, { "laOn", 1.0f }, { "pultOn", 0.0f }, { "densOn", 0.0f }, { "vtOn", 0.0f }, { "busOn", 0.0f }, { "airOn", 1.0f }, { "delayOn", 0.0f }, { "reverbOn", 0.0f }, { "sfxOn", 1.0f }, { "sfxDry", 1.0f }, { "stackOn", 0.0f }, { "laPeak", 55.0f }, { "laGain", 40.0f }, { "sfxTape", 1.0f }, { "sfxTapeMix", 0.45f }, { "sfxWide", 1.0f }, { "sfxWideMix", 0.3f }, { "eqPresFreq", 12000.0f }, { "eqPresGain", 3.0f }, { "eqPresQ", 0.8f }, { "deessAmount", 55.0f }, { "deessFreq", 5500.0f }, { "eqHighOn", 1.0f }, { "eqHighType", 2.0f }, { "eqHighFreq", 8000.0f }, { "eqHighGain", 2.5f }, { "eqHighQ", 0.7f }, { "airMid", 15.0f }, { "airHigh", 20.0f }, { "c76Ratio", 0.0f }, { "c76Rel", 150.0f }, { "c76Atk", 0.08f }, { "c76In", 40.0f } } },
         { "WALLSOCKET", { { "output", -1.0f }, { "hpfOn", 1.0f }, { "hpfFreq", 120.0f }, { "hpfSlope", 1.0f }, { "lpfOn", 0.0f }, { "gateBypass", 0.0f }, { "deessOn", 1.0f }, { "c76On", 1.0f }, { "laOn", 1.0f }, { "pultOn", 1.0f }, { "densOn", 1.0f }, { "vtOn", 0.0f }, { "busOn", 0.0f }, { "airOn", 1.0f }, { "delayOn", 0.0f }, { "reverbOn", 0.0f }, { "sfxOn", 1.0f }, { "sfxDry", 1.0f }, { "stackOn", 0.0f }, { "gateThr", -45.0f }, { "densAmt", 9.0f }, { "pultHiFreq", 5.0f }, { "pultHiBoost", 3.0f }, { "pultHiBw", 5.0f }, { "eqLoMidFreq", 250.0f }, { "eqLoMidGain", 1.0f }, { "eqLoMidQ", 0.9f }, { "eqPresFreq", 10000.0f }, { "eqPresGain", 3.0f }, { "eqPresQ", 0.8f }, { "deessAmount", 50.0f }, { "deessFreq", 7000.0f }, { "eqHighOn", 1.0f }, { "eqHighType", 2.0f }, { "eqHighFreq", 8000.0f }, { "eqHighGain", 2.5f }, { "eqHighQ", 0.7f }, { "airMid", 15.0f }, { "airHigh", 20.0f }, { "c76Ratio", 0.0f }, { "c76Rel", 150.0f }, { "c76Atk", 0.08f }, { "laGain", 30.0f }, { "c76In", 40.0f }, { "laPeak", 43.8f } } },
         { "FLASH", { { "output", 2.7f }, { "hpfOn", 1.0f }, { "hpfFreq", 120.0f }, { "hpfSlope", 1.0f }, { "lpfOn", 0.0f }, { "gateBypass", 1.0f }, { "deessOn", 1.0f }, { "c76On", 1.0f }, { "laOn", 1.0f }, { "pultOn", 1.0f }, { "densOn", 0.0f }, { "vtOn", 0.0f }, { "busOn", 0.0f }, { "airOn", 1.0f }, { "delayOn", 1.0f }, { "reverbOn", 1.0f }, { "sfxOn", 1.0f }, { "sfxDry", 1.0f }, { "stackOn", 0.0f }, { "reverbType", 0.0f }, { "reverbDecay", 0.932f }, { "reverbSize", 0.7f }, { "reverbMix", 0.18f }, { "reverbPre", 10.0f }, { "reverbLow", 300.0f }, { "reverbHigh", 7480.0f }, { "delayType", 3.0f }, { "delaySync", 1.0f }, { "delayDiv", 4.0f }, { "delayFeedback", 0.6f }, { "delayMix", 0.12f }, { "delayDuck", 65.0f }, { "delayLow", 650.0f }, { "delayHigh", 2890.0f }, { "delayLR", 1.0f }, { "delayDivR", 7.0f }, { "delayDrive", 30.0f }, { "pultHiFreq", 4.0f }, { "pultHiBoost", 3.0f }, { "pultHiBw", 5.0f }, { "sfxChorus", 1.0f }, { "sfxChorusMix", 0.25f }, { "eqPresFreq", 10000.0f }, { "eqPresGain", 2.5f }, { "eqPresQ", 0.8f }, { "deessAmount", 55.0f }, { "deessFreq", 8000.0f }, { "deessHarsh", 35.0f }, { "eqHighOn", 1.0f }, { "eqHighType", 2.0f }, { "eqHighFreq", 8000.0f }, { "eqHighGain", 2.5f }, { "eqHighQ", 0.7f }, { "airMid", 15.0f }, { "airHigh", 20.0f }, { "c76Ratio", 0.0f }, { "c76Rel", 150.0f }, { "c76Atk", 0.08f }, { "laGain", 30.0f }, { "c76In", 54.7f }, { "laPeak", 70.0f } } },
@@ -1999,12 +2088,12 @@ const std::vector<OhRightVoxAudioProcessor::FactoryPreset>& OhRightVoxAudioProce
         { "GOLDEN HOUR", { { "output", -3.2f }, { "hpfOn", 1.0f }, { "hpfFreq", 120.0f }, { "hpfSlope", 1.0f }, { "lpfOn", 0.0f }, { "gateBypass", 1.0f }, { "deessOn", 1.0f }, { "c76On", 1.0f }, { "laOn", 1.0f }, { "pultOn", 0.0f }, { "densOn", 0.0f }, { "vtOn", 0.0f }, { "busOn", 0.0f }, { "airOn", 1.0f }, { "delayOn", 0.0f }, { "reverbOn", 1.0f }, { "sfxOn", 1.0f }, { "sfxDry", 1.0f }, { "stackOn", 0.0f }, { "reverbType", 0.0f }, { "reverbDecay", 0.364f }, { "reverbSize", 0.7f }, { "reverbMix", 0.251f }, { "reverbPre", 15.0f }, { "reverbHigh", 9000.0f }, { "laPeak", 50.0f }, { "laGain", 38.0f }, { "c76Ratio", 0.0f }, { "c76In", 62.0f }, { "eqHighFreq", 8000.0f }, { "eqHighGain", 2.5f }, { "deessAmount", 50.0f }, { "deessFreq", 7000.0f }, { "eqLowOn", 1.0f }, { "eqLowType", 0.0f }, { "eqLowFreq", 141.0f }, { "eqLowQ", 1.2f }, { "eqLowGain", -1.5f }, { "eqLoMidOn", 1.0f }, { "eqLoMidType", 0.0f }, { "eqLoMidFreq", 283.0f }, { "eqLoMidQ", 1.2f }, { "eqLoMidGain", -1.0f }, { "eqMidOn", 1.0f }, { "eqMidType", 0.0f }, { "eqMidFreq", 566.0f }, { "eqMidQ", 1.2f }, { "eqMidGain", -2.3f }, { "eqHiMidOn", 1.0f }, { "eqHiMidType", 0.0f }, { "eqHiMidFreq", 1131.0f }, { "eqHiMidQ", 1.2f }, { "eqHiMidGain", 3.0f }, { "eqPresOn", 1.0f }, { "eqPresType", 0.0f }, { "eqPresFreq", 2263.0f }, { "eqPresQ", 1.2f }, { "eqPresGain", 4.5f }, { "eqX1On", 1.0f }, { "eqX1Type", 0.0f }, { "eqX1Freq", 4525.0f }, { "eqX1Q", 1.2f }, { "eqX1Gain", -1.5f }, { "eqX2On", 1.0f }, { "eqX2Type", 0.0f }, { "eqX2Freq", 9051.0f }, { "eqX2Q", 1.2f }, { "eqX2Gain", 1.0f }, { "reverbLow", 250.0f }, { "eqHighOn", 1.0f }, { "eqHighType", 2.0f }, { "eqHighQ", 0.7f }, { "airMid", 15.0f }, { "airHigh", 20.0f }, { "c76Atk", 0.08f } } },
         { "STICK SEASON", { { "output", -2.0f }, { "hpfOn", 1.0f }, { "hpfFreq", 120.0f }, { "hpfSlope", 1.0f }, { "lpfOn", 0.0f }, { "gateBypass", 1.0f }, { "deessOn", 1.0f }, { "c76On", 1.0f }, { "laOn", 1.0f }, { "pultOn", 0.0f }, { "densOn", 0.0f }, { "vtOn", 0.0f }, { "busOn", 0.0f }, { "airOn", 1.0f }, { "delayOn", 0.0f }, { "reverbOn", 1.0f }, { "sfxOn", 1.0f }, { "sfxDry", 1.0f }, { "stackOn", 0.0f }, { "reverbType", 0.0f }, { "reverbDecay", 0.586f }, { "reverbSize", 0.7f }, { "reverbMix", 0.118f }, { "reverbPre", 20.0f }, { "reverbLow", 250.0f }, { "reverbHigh", 8180.0f }, { "laPeak", 53.4f }, { "laGain", 38.0f }, { "c76Ratio", 0.0f }, { "c76In", 57.1f }, { "sfxTape", 1.0f }, { "sfxTapeMix", 0.35f }, { "deessAmount", 45.0f }, { "deessFreq", 7000.0f }, { "eqLowOn", 1.0f }, { "eqLowType", 0.0f }, { "eqLowFreq", 141.0f }, { "eqLowQ", 1.2f }, { "eqLowGain", -1.5f }, { "eqLoMidOn", 1.0f }, { "eqLoMidType", 0.0f }, { "eqLoMidFreq", 283.0f }, { "eqLoMidQ", 1.2f }, { "eqLoMidGain", -1.0f }, { "eqMidOn", 1.0f }, { "eqMidType", 0.0f }, { "eqMidFreq", 566.0f }, { "eqMidQ", 1.2f }, { "eqMidGain", -1.0f }, { "eqHiMidOn", 1.0f }, { "eqHiMidType", 0.0f }, { "eqHiMidFreq", 1131.0f }, { "eqHiMidQ", 1.2f }, { "eqHiMidGain", 3.0f }, { "eqPresOn", 1.0f }, { "eqPresType", 0.0f }, { "eqPresFreq", 2263.0f }, { "eqPresQ", 1.2f }, { "eqPresGain", 4.5f }, { "eqX1On", 1.0f }, { "eqX1Type", 0.0f }, { "eqX1Freq", 4525.0f }, { "eqX1Q", 1.2f }, { "eqX1Gain", -1.5f }, { "eqX2On", 1.0f }, { "eqX2Type", 0.0f }, { "eqX2Freq", 9051.0f }, { "eqX2Q", 1.2f }, { "eqX2Gain", 2.1f }, { "eqHighOn", 1.0f }, { "eqHighType", 2.0f }, { "eqHighFreq", 8000.0f }, { "eqHighGain", 2.5f }, { "eqHighQ", 0.7f }, { "airMid", 15.0f }, { "airHigh", 20.0f }, { "c76Atk", 0.08f } } },
         { "QUAD", { { "output", -3.2f }, { "hpfOn", 1.0f }, { "hpfFreq", 200.0f }, { "hpfSlope", 1.0f }, { "lpfOn", 0.0f }, { "gateBypass", 1.0f }, { "deessOn", 1.0f }, { "c76On", 1.0f }, { "laOn", 1.0f }, { "pultOn", 1.0f }, { "densOn", 0.0f }, { "vtOn", 0.0f }, { "busOn", 0.0f }, { "airOn", 1.0f }, { "delayOn", 0.0f }, { "reverbOn", 0.0f }, { "sfxOn", 1.0f }, { "sfxDry", 1.0f }, { "stackOn", 1.0f }, { "stackVoices", 1.0f }, { "stackWidth", 100.0f }, { "stackMix", 40.0f }, { "stackDetune", 12.0f }, { "stackTime", 14.0f }, { "stackLow", 250.0f }, { "c76Ratio", 1.0f }, { "c76In", 62.0f }, { "c76Atk", 0.08f }, { "c76Rel", 200.0f }, { "pultHiFreq", 4.0f }, { "pultHiBoost", 3.0f }, { "pultHiBw", 5.0f }, { "sfxChorus", 1.0f }, { "sfxChorusMix", 0.3f }, { "eqLoMidFreq", 300.0f }, { "eqLoMidGain", -3.0f }, { "eqLoMidQ", 0.9f }, { "deessAmount", 70.0f }, { "deessFreq", 4800.0f }, { "eqHighOn", 1.0f }, { "eqHighType", 2.0f }, { "eqHighFreq", 8000.0f }, { "eqHighGain", 2.5f }, { "eqHighQ", 0.7f }, { "airMid", 15.0f }, { "airHigh", 20.0f }, { "laGain", 30.0f }, { "laPeak", 44.2f } } },
-        { "ADLIB GRAVE", { { "output", 0.6f }, { "hpfOn", 1.0f }, { "hpfFreq", 120.0f }, { "hpfSlope", 1.0f }, { "lpfOn", 0.0f }, { "gateBypass", 1.0f }, { "deessOn", 1.0f }, { "c76On", 1.0f }, { "laOn", 1.0f }, { "pultOn", 0.0f }, { "densOn", 0.0f }, { "vtOn", 0.0f }, { "busOn", 0.0f }, { "airOn", 1.0f }, { "delayOn", 1.0f }, { "reverbOn", 0.0f }, { "sfxOn", 1.0f }, { "sfxDry", 0.0f }, { "stackOn", 0.0f }, { "delayType", 2.0f }, { "delaySync", 1.0f }, { "delayDiv", 7.0f }, { "delayFeedback", 0.25f }, { "delayMix", 0.12f }, { "delayDuck", 60.0f }, { "sfxPitch", 1.0f }, { "sfxPitchMix", 1.0f }, { "sfxPitchSemi", -12.0f }, { "c76Ratio", 1.0f }, { "c76In", 59.0f }, { "c76Atk", 0.08f }, { "c76Rel", 200.0f }, { "sfxTape", 1.0f }, { "sfxTapeMix", 0.3f }, { "eqLoMidFreq", 300.0f }, { "eqLoMidGain", -2.0f }, { "eqLoMidQ", 0.9f }, { "deessAmount", 50.0f }, { "deessFreq", 6000.0f }, { "delayLow", 250.0f }, { "eqHighOn", 1.0f }, { "eqHighType", 2.0f }, { "eqHighFreq", 8000.0f }, { "eqHighGain", 2.5f }, { "eqHighQ", 0.7f }, { "airMid", 15.0f }, { "airHigh", 20.0f }, { "laGain", 30.0f }, { "laPeak", 52.4f } } },
+        { "ADLIB GRAVE", { { "output", 0.7f }, { "hpfOn", 1.0f }, { "hpfFreq", 120.0f }, { "hpfSlope", 1.0f }, { "lpfOn", 0.0f }, { "gateBypass", 1.0f }, { "deessOn", 1.0f }, { "c76On", 1.0f }, { "laOn", 1.0f }, { "pultOn", 0.0f }, { "densOn", 0.0f }, { "vtOn", 0.0f }, { "busOn", 0.0f }, { "airOn", 1.0f }, { "delayOn", 1.0f }, { "reverbOn", 0.0f }, { "sfxOn", 1.0f }, { "sfxDry", 0.0f }, { "stackOn", 0.0f }, { "delayType", 2.0f }, { "delaySync", 1.0f }, { "delayDiv", 7.0f }, { "delayFeedback", 0.25f }, { "delayMix", 0.12f }, { "delayDuck", 60.0f }, { "sfxPitch", 1.0f }, { "sfxPitchMix", 1.0f }, { "sfxPitchSemi", -12.0f }, { "c76Ratio", 1.0f }, { "c76In", 59.0f }, { "c76Atk", 0.08f }, { "c76Rel", 200.0f }, { "sfxTape", 1.0f }, { "sfxTapeMix", 0.3f }, { "eqLoMidFreq", 300.0f }, { "eqLoMidGain", -2.0f }, { "eqLoMidQ", 0.9f }, { "deessAmount", 50.0f }, { "deessFreq", 6000.0f }, { "delayLow", 250.0f }, { "eqHighOn", 1.0f }, { "eqHighType", 2.0f }, { "eqHighFreq", 8000.0f }, { "eqHighGain", 2.5f }, { "eqHighQ", 0.7f }, { "airMid", 15.0f }, { "airHigh", 20.0f }, { "laGain", 30.0f }, { "laPeak", 52.4f } } },
         { "ADLIB TELEFONO", { { "output", -11.9f }, { "hpfOn", 1.0f }, { "hpfFreq", 350.0f }, { "hpfSlope", 1.0f }, { "lpfOn", 1.0f }, { "gateBypass", 1.0f }, { "deessOn", 1.0f }, { "c76On", 1.0f }, { "laOn", 0.0f }, { "pultOn", 0.0f }, { "densOn", 0.0f }, { "vtOn", 0.0f }, { "busOn", 0.0f }, { "airOn", 0.0f }, { "delayOn", 1.0f }, { "reverbOn", 0.0f }, { "sfxOn", 1.0f }, { "sfxDry", 1.0f }, { "stackOn", 0.0f }, { "delayType", 3.0f }, { "delaySync", 1.0f }, { "delayDiv", 7.0f }, { "delayFeedback", 0.35f }, { "delayMix", 0.15f }, { "delayDuck", 55.0f }, { "lpfFreq", 4500.0f }, { "sfxRadio", 1.0f }, { "sfxRadioMix", 0.8f }, { "c76Ratio", 1.0f }, { "c76In", 52.0f }, { "deessAmount", 40.0f }, { "deessFreq", 6000.0f }, { "delayLow", 250.0f } } },
         { "ADLIB GRITO", { { "output", -2.4f }, { "hpfOn", 1.0f }, { "hpfFreq", 160.0f }, { "hpfSlope", 1.0f }, { "lpfOn", 0.0f }, { "gateBypass", 1.0f }, { "deessOn", 1.0f }, { "c76On", 1.0f }, { "laOn", 1.0f }, { "pultOn", 0.0f }, { "densOn", 0.0f }, { "vtOn", 0.0f }, { "busOn", 0.0f }, { "airOn", 1.0f }, { "delayOn", 1.0f }, { "reverbOn", 1.0f }, { "sfxOn", 1.0f }, { "sfxDry", 1.0f }, { "stackOn", 0.0f }, { "reverbType", 0.0f }, { "reverbDecay", 0.324f }, { "reverbSize", 0.7f }, { "reverbMix", 0.16f }, { "reverbPre", 20.0f }, { "delayType", 0.0f }, { "delaySync", 1.0f }, { "delayDiv", 4.0f }, { "delayFeedback", 0.35f }, { "delayMix", 0.15f }, { "delayDuck", 60.0f }, { "delayDrive", 50.0f }, { "c76Ratio", 3.0f }, { "c76In", 44.0f }, { "c76Atk", 0.08f }, { "c76Rel", 150.0f }, { "sfxTape", 1.0f }, { "sfxTapeMix", 0.6f }, { "sfxRadio", 1.0f }, { "sfxRadioMix", 0.15f }, { "eqLoMidFreq", 350.0f }, { "eqLoMidGain", -2.5f }, { "eqLoMidQ", 0.9f }, { "eqPresFreq", 2500.0f }, { "eqPresGain", 2.0f }, { "eqPresQ", 1.0f }, { "deessAmount", 55.0f }, { "deessFreq", 6500.0f }, { "reverbLow", 250.0f }, { "delayLow", 250.0f }, { "eqHighOn", 1.0f }, { "eqHighType", 2.0f }, { "eqHighFreq", 8000.0f }, { "eqHighGain", 2.5f }, { "eqHighQ", 0.7f }, { "airMid", 15.0f }, { "airHigh", 20.0f }, { "laGain", 30.0f }, { "laPeak", 35.0f } } },
         { "SUSURRO", { { "output", -2.3f }, { "hpfOn", 1.0f }, { "hpfFreq", 250.0f }, { "hpfSlope", 1.0f }, { "lpfOn", 0.0f }, { "gateBypass", 1.0f }, { "deessOn", 1.0f }, { "c76On", 1.0f }, { "laOn", 1.0f }, { "pultOn", 0.0f }, { "densOn", 0.0f }, { "vtOn", 0.0f }, { "busOn", 0.0f }, { "airOn", 1.0f }, { "delayOn", 0.0f }, { "reverbOn", 1.0f }, { "sfxOn", 1.0f }, { "sfxDry", 1.0f }, { "stackOn", 1.0f }, { "reverbType", 0.0f }, { "reverbDecay", 0.586f }, { "reverbSize", 0.7f }, { "reverbMix", 0.18f }, { "reverbPre", 30.0f }, { "reverbLow", 400.0f }, { "stackVoices", 0.0f }, { "stackWidth", 100.0f }, { "stackMix", 35.0f }, { "stackDetune", 8.0f }, { "stackTime", 20.0f }, { "stackLow", 300.0f }, { "laPeak", 63.0f }, { "laGain", 45.0f }, { "airMid", 30.0f }, { "airHigh", 45.0f }, { "eqLoMidFreq", 400.0f }, { "eqLoMidGain", -3.0f }, { "eqLoMidQ", 0.9f }, { "deessAmount", 80.0f }, { "deessFreq", 6000.0f }, { "deessHarsh", 40.0f }, { "eqHighOn", 1.0f }, { "eqHighType", 2.0f }, { "eqHighFreq", 8000.0f }, { "eqHighGain", 2.5f }, { "eqHighQ", 0.7f }, { "c76Ratio", 0.0f }, { "c76Rel", 150.0f }, { "c76Atk", 0.08f }, { "c76In", 62.0f } } },
         { "DOBLES", { { "output", -1.6f }, { "hpfOn", 1.0f }, { "hpfFreq", 180.0f }, { "hpfSlope", 1.0f }, { "lpfOn", 0.0f }, { "gateBypass", 1.0f }, { "deessOn", 1.0f }, { "c76On", 1.0f }, { "laOn", 1.0f }, { "pultOn", 0.0f }, { "densOn", 0.0f }, { "vtOn", 0.0f }, { "busOn", 0.0f }, { "airOn", 1.0f }, { "delayOn", 0.0f }, { "reverbOn", 0.0f }, { "sfxOn", 1.0f }, { "sfxDry", 1.0f }, { "stackOn", 1.0f }, { "stackVoices", 0.0f }, { "stackWidth", 100.0f }, { "stackMix", 35.0f }, { "stackDetune", 8.0f }, { "stackTime", 18.0f }, { "stackLow", 250.0f }, { "c76Ratio", 0.0f }, { "c76In", 62.0f }, { "sfxDouble", 1.0f }, { "sfxDoubleMix", 0.5f }, { "eqLoMidFreq", 300.0f }, { "eqLoMidGain", -2.5f }, { "eqLoMidQ", 0.9f }, { "deessAmount", 65.0f }, { "deessFreq", 6000.0f }, { "eqHighOn", 1.0f }, { "eqHighType", 2.0f }, { "eqHighFreq", 8000.0f }, { "eqHighGain", 2.5f }, { "eqHighQ", 0.7f }, { "airMid", 15.0f }, { "airHigh", 20.0f }, { "c76Atk", 0.08f }, { "laGain", 30.0f }, { "laPeak", 53.0f } } },
-        { "ROLO2", { { "output", -1.4f }, { "hpfOn", 1.0f }, { "hpfFreq", 115.0f }, { "hpfSlope", 1.0f }, { "lpfOn", 0.0f }, { "gateBypass", 1.0f }, { "c76On", 1.0f }, { "c76Ratio", 1.0f }, { "c76Atk", 0.02f }, { "c76Rel", 120.0f }, { "c76In", 62.0f }, { "c76Out", 0.0f }, { "nyOn", 0.0f }, { "laOn", 1.0f }, { "laMode", 0.0f }, { "laPeak", 50.0f }, { "laGain", 30.0f }, { "deessOn", 1.0f }, { "deessAmount", 65.0f }, { "deessFreq", 6500.0f }, { "deessRange", 10.0f }, { "pultOn", 0.0f }, { "busOn", 0.0f }, { "vmOn", 0.0f }, { "resoOn", 0.0f }, { "preOn", 0.0f }, { "densOn", 1.0f }, { "vtOn", 1.0f }, { "vtTube", 1.0f }, { "vtIn", 2.0f }, { "vtHiBoost", 0.0f }, { "vtHiCut", 0.0f }, { "vtMid", 0.0f }, { "vtLoBoost", 0.0f }, { "airOn", 1.0f }, { "airMid", 20.0f }, { "airHigh", 40.0f }, { "sfxOn", 0.0f }, { "stackOn", 0.0f }, { "reverbOn", 0.0f }, { "delayOn", 0.0f }, { "eqLowOn", 1.0f }, { "eqLowType", 0.0f }, { "eqLowFreq", 127.0f }, { "eqLowQ", 1.4f }, { "eqLowGain", -12.0f }, { "eqLoMidOn", 1.0f }, { "eqLoMidType", 0.0f }, { "eqLoMidFreq", 230.0f }, { "eqLoMidQ", 1.4f }, { "eqLoMidGain", -6.6f }, { "eqMidOn", 1.0f }, { "eqMidType", 0.0f }, { "eqMidFreq", 650.0f }, { "eqMidQ", 0.9f }, { "eqMidGain", -1.5f }, { "eqHiMidOn", 1.0f }, { "eqHiMidType", 0.0f }, { "eqHiMidFreq", 1300.0f }, { "eqHiMidQ", 0.9f }, { "eqHiMidGain", 1.8f }, { "eqPresOn", 1.0f }, { "eqPresType", 0.0f }, { "eqPresFreq", 2600.0f }, { "eqPresQ", 1.0f }, { "eqPresGain", 3.5f }, { "eqX1On", 1.0f }, { "eqX1Type", 0.0f }, { "eqX1Freq", 4500.0f }, { "eqX1Q", 1.0f }, { "eqX1Gain", 3.9f }, { "eqX2On", 1.0f }, { "eqX2Type", 0.0f }, { "eqX2Freq", 7500.0f }, { "eqX2Q", 0.9f }, { "eqX2Gain", 12.0f }, { "eqHighOn", 1.0f }, { "eqHighType", 2.0f }, { "eqHighFreq", 11000.0f }, { "eqHighQ", 0.7f }, { "eqHighGain", 9.1f }, { "densAmt", 25.0f } } }
+        { "ROLO2", { { "output", -1.3f }, { "hpfOn", 1.0f }, { "hpfFreq", 115.0f }, { "hpfSlope", 1.0f }, { "lpfOn", 0.0f }, { "gateBypass", 1.0f }, { "c76On", 1.0f }, { "c76Ratio", 1.0f }, { "c76Atk", 0.02f }, { "c76Rel", 120.0f }, { "c76In", 62.0f }, { "c76Out", 0.0f }, { "nyOn", 0.0f }, { "laOn", 1.0f }, { "laMode", 0.0f }, { "laPeak", 50.0f }, { "laGain", 30.0f }, { "deessOn", 1.0f }, { "deessAmount", 65.0f }, { "deessFreq", 6500.0f }, { "deessRange", 10.0f }, { "pultOn", 0.0f }, { "busOn", 0.0f }, { "vmOn", 0.0f }, { "resoOn", 0.0f }, { "preOn", 0.0f }, { "densOn", 1.0f }, { "vtOn", 1.0f }, { "vtTube", 1.0f }, { "vtIn", 2.0f }, { "vtHiBoost", 0.0f }, { "vtHiCut", 0.0f }, { "vtMid", 0.0f }, { "vtLoBoost", 0.0f }, { "airOn", 1.0f }, { "airMid", 20.0f }, { "airHigh", 40.0f }, { "sfxOn", 0.0f }, { "stackOn", 0.0f }, { "reverbOn", 0.0f }, { "delayOn", 0.0f }, { "eqLowOn", 1.0f }, { "eqLowType", 0.0f }, { "eqLowFreq", 127.0f }, { "eqLowQ", 1.4f }, { "eqLowGain", -12.0f }, { "eqLoMidOn", 1.0f }, { "eqLoMidType", 0.0f }, { "eqLoMidFreq", 230.0f }, { "eqLoMidQ", 1.4f }, { "eqLoMidGain", -6.6f }, { "eqMidOn", 1.0f }, { "eqMidType", 0.0f }, { "eqMidFreq", 650.0f }, { "eqMidQ", 0.9f }, { "eqMidGain", -1.5f }, { "eqHiMidOn", 1.0f }, { "eqHiMidType", 0.0f }, { "eqHiMidFreq", 1300.0f }, { "eqHiMidQ", 0.9f }, { "eqHiMidGain", 1.8f }, { "eqPresOn", 1.0f }, { "eqPresType", 0.0f }, { "eqPresFreq", 2600.0f }, { "eqPresQ", 1.0f }, { "eqPresGain", 3.5f }, { "eqX1On", 1.0f }, { "eqX1Type", 0.0f }, { "eqX1Freq", 4500.0f }, { "eqX1Q", 1.0f }, { "eqX1Gain", 3.9f }, { "eqX2On", 1.0f }, { "eqX2Type", 0.0f }, { "eqX2Freq", 7500.0f }, { "eqX2Q", 0.9f }, { "eqX2Gain", 12.0f }, { "eqHighOn", 1.0f }, { "eqHighType", 2.0f }, { "eqHighFreq", 11000.0f }, { "eqHighQ", 0.7f }, { "eqHighGain", 9.1f }, { "densAmt", 25.0f } } }
     };
     return presets;
 }
@@ -2060,7 +2149,7 @@ void OhRightVoxAudioProcessor::switchAB(int to)
     to = juce::jlimit(0, 1, to);
     if (to == abCur) return;
     abSlot[abCur] = fullState().createCopy();
-    if (abSlot[to].isValid()) applyFullState(abSlot[to].createCopy());   // la primera vez, B arranca igual que A
+    if (abSlot[to].isValid()) { const auto keep = matchSnapshot(); applyFullState(abSlot[to].createCopy()); restoreMatch(keep); }   // la primera vez, B arranca igual que A
     abCur = to;
 }
 
@@ -2081,7 +2170,9 @@ bool OhRightVoxAudioProcessor::loadUserPreset(const juce::String& name)
     auto file = presetFolder().getChildFile(name + ".orvpreset");
     std::unique_ptr<juce::XmlElement> xml(juce::XmlDocument::parse(file));
     if (xml == nullptr || ! xml->hasTagName(parameters.state.getType())) return false;
+    const auto keep = matchSnapshot();
     applyFullState(juce::ValueTree::fromXml(*xml));
+    restoreMatch(keep);   // MI VOZ es de tu micrófono, no del preset
     setPresetName(name);
     return true;
 }
@@ -2096,7 +2187,8 @@ void OhRightVoxAudioProcessor::loadFactoryPreset(int index)
     const auto& list = factoryPresets();
     if (index < 0 || index >= (int) list.size()) return;
     for (auto* prm : getParameters())
-        prm->setValueNotifyingHost(prm->getDefaultValue());
+        if (auto* ap = dynamic_cast<juce::AudioProcessorParameterWithID*>(prm); ap == nullptr || ! isMatchParam(ap->paramID))
+            prm->setValueNotifyingHost(prm->getDefaultValue());   // MI VOZ no se toca al cambiar de preset
     for (auto& kv : list[(size_t) index].values)
         if (auto* prm = parameters.getParameter(kv.first))
             prm->setValueNotifyingHost(prm->convertTo0to1(kv.second));

@@ -170,6 +170,7 @@ struct Result
 };
 
 inline juce::String U(const char* t) { return juce::String::fromUTF8(t); }
+inline juce::String U8(const char* t) { return juce::String::fromUTF8(t); }
 inline juce::String sgn(float v, int d = 1) { return (v >= 0 ? "+" : "") + juce::String(v, d); }
 
 // style: 0 = ENZOCEROBULTO, 1 = LITHE · intensity: 0 = NATURAL, 1 = BALANCE, 2 = PEGADA
@@ -318,6 +319,98 @@ inline Result run(const std::vector<float>& cap, double sr, float currentInGain,
     else
         res.clipHint = U("El nivel de entrada ya está en la zona ideal (pico entre -18 y -6 dB).");
     res.ok = true;
+    return res;
+}
+
+//==============================================================================
+// AJUSTAR A MI VOZ: compara el balance de tu voz (con tu micrófono y tu sala) contra el de las voces con las que
+// se calibraron todos los presets y corrige la diferencia con un EQ de entrada + nivel. No toca el preset:
+// sirve para cualquier preset, y se mantiene al cambiar de preset.
+inline const float* refProfile() { static const float r[kBands] = { -15.5f, -16.5f, 7.8f, 4.5f, 3.9f, -4.8f, -15.9f, -21.9f, -27.1f, -35.9f }; return r; }
+constexpr float kRefRms = -18.4f;
+
+inline void applyMatchEq(std::vector<float>& x, double sr, const float* G, float trimDb)
+{
+    using C = juce::dsp::IIR::Coefficients<float>;
+    juce::dsp::IIR::Filter<float> f[kBands];
+    for (int b = 0; b < kBands; ++b) f[b].coefficients = orvdsp::matchCoeffs(sr, b, G[b]);
+    const float t = juce::Decibels::decibelsToGain(trimDb);
+    for (auto& v : x) { float y = v * t; for (auto& q : f) y = q.processSample(y); v = y; }
+    juce::ignoreUnused(sizeof(C));
+}
+
+inline Result runMatch(const std::vector<float>& cap, double sr, float strength, const std::function<void(float)>& progress = nullptr,
+                       const float* refOverride = nullptr, float refRms = kRefRms)
+{
+    Result res;
+    res.before = analyse(cap.data(), (int) cap.size(), sr);
+    if (! res.before.valid) return res;
+    auto tick = [&](float f) { if (progress) progress(f); };
+    const float* R = refOverride != nullptr ? refOverride : refProfile();
+    const float* U = res.before.prof;
+    // las diferencias se centran en su mediana (bandas 160 Hz–10 kHz): así no importa que la referencia
+    // del perfil (640 Hz–2.4 kHz) también se mueva cuando la corrección toca esa zona
+    auto centred = [](float* d)
+    {
+        float t[7]; for (int b = 2; b <= 8; ++b) t[b - 2] = d[b];
+        std::sort(t, t + 7); const float med = t[3];
+        for (int b = 0; b < kBands; ++b) d[b] -= med;
+    };
+    // 1) corrección deseada por banda
+    float D[kBands], raw[kBands];
+    for (int b = 0; b < kBands; ++b) raw[b] = R[b] - U[b];
+    centred(raw);
+    for (int b = 0; b < kBands; ++b)
+    {
+        const float diff = raw[b];
+        if (b <= 1) D[b] = diff < -6.0f ? juce::jmax(-6.0f, (diff + 6.0f) * 0.6f) : 0.0f;   // graves: solo se saca el retumbe de más
+        else if (b == 2) D[b] = juce::jlimit(-5.0f, 5.0f, diff);                              // cuerpo / efecto de proximidad
+        else if (b == 9) D[b] = juce::jlimit(-7.0f, 5.0f, diff);
+        else D[b] = juce::jlimit(-7.0f, 7.0f, diff);
+    }
+    float Ds[kBands];
+    for (int b = 0; b < kBands; ++b)
+        Ds[b] = (b == 0 || b == kBands - 1) ? D[b] : 0.2f * D[b - 1] + 0.6f * D[b] + 0.2f * D[b + 1];
+    for (auto& v : Ds) v *= strength;
+    // 2) ganancias del EQ: medir el resultado sobre tu voz y corregir (4 vueltas)
+    float G[kBands]; for (int b = 0; b < kBands; ++b) G[b] = Ds[b];
+    float target[kBands]; for (int b = 0; b < kBands; ++b) target[b] = U[b] + Ds[b];
+    Analysis cur;
+    for (int it = 0; it < 4; ++it)
+    {
+        std::vector<float> y = cap; applyMatchEq(y, sr, G, 0.0f);
+        cur = analyse(y.data(), (int) y.size(), sr);
+        if (! cur.valid) return res;
+        float e[kBands]; for (int b = 0; b < kBands; ++b) e[b] = target[b] - cur.prof[b];
+        centred(e);
+        for (int b = 0; b < kBands; ++b) G[b] = juce::jlimit(-12.0f, 12.0f, G[b] + 0.8f * e[b]);
+        tick(0.2f + 0.15f * (float) it);
+    }
+    // 3) nivel: que tu voz llegue a la cadena como las voces de calibración (así los compresores trabajan como en el preset)
+    std::vector<float> y = cap; applyMatchEq(y, sr, G, 0.0f);
+    const auto a1 = analyse(y.data(), (int) y.size(), sr);
+    const float trim = juce::jlimit(-24.0f, 24.0f, refRms - a1.rmsDb);
+    applyMatchEq(y = cap, sr, G, trim);
+    res.after = analyse(y.data(), (int) y.size(), sr);
+    tick(0.9f);
+    res.values["matchOn"] = 1.0f;
+    res.values["matchTrim"] = trim;
+    for (int b = 0; b < kBands; ++b) res.values["mG" + juce::String(b)] = std::round(G[b] * 10.0f) / 10.0f;
+    {
+        double s = 0.0; int n = 0;
+        for (int b = 2; b < kBands; ++b) { const double d = R[b] - res.after.prof[b]; s += d * d; ++n; }
+        res.score = juce::jlimit(0.0f, 100.0f, 100.0f - 7.0f * (float) std::sqrt(s / n));
+    }
+    // filas para la pantalla
+    static const char* nm[kBands] = { "GRAVE PROFUNDO", "GRAVE", "CUERPO", "MEDIOS GRAVES", "MEDIOS", "MEDIOS ALTOS", "PRESENCIA", "BRILLO", "ESES / AIRE", "AIRE" };
+    static const char* hz[kBands] = { "40-80 Hz", "80-160 Hz", "160-320 Hz", "320-640 Hz", "640 Hz-1.2k", "1.2-2.4 kHz", "2.4-4 kHz", "4-6.5 kHz", "6.5-10 kHz", "10-16 kHz" };
+    res.rows.push_back({ "NIVEL", sgn(trim) + " dB  " + U8("(tu voz llega a ") + juce::String(res.before.rmsDb, 1) + " dB RMS)" });
+    for (int b = 0; b < kBands; ++b)
+        if (std::abs(G[b]) >= 0.5f) res.rows.push_back({ U8(nm[b]), sgn(G[b]) + " dB  " + hz[b] });
+    if (res.rows.size() == 1) res.rows.push_back({ "EQ", U8("tu voz ya tiene el balance de los presets") });
+    res.clipHint = U8("Se mantiene al cambiar de preset. A/B para comparar con y sin ajuste.");
+    res.ok = true;
+    tick(1.0f);
     return res;
 }
 
