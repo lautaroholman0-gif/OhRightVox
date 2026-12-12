@@ -108,7 +108,7 @@ public:
             if (y > 400.0f) break;
         }
         text (g, juce::String::fromUTF8 ("FUERZA"), 300, 426, 9.0f, 0.4f, juce::Justification::centredLeft, false, 100);
-        text (g, juce::String::fromUTF8 ("El ajuste no cambia el preset: corrige lo que tu mic y tu sala agregan o sacan, para que el preset suene como fue pensado."),
+        text (g, juce::String::fromUTF8 ("Referencia: voz cruda grabada con Sony C-800G. El ajuste no cambia el preset: corrige lo que tu mic y tu sala agregan o sacan."),
               40, 500, 9.5f, 0.35f, juce::Justification::centredLeft, false, 860);
     }
 
@@ -156,7 +156,7 @@ private:
             {
                 std::vector<float> cap (proc.capBuf.begin(), proc.capBuf.begin() + proc.capLen);
                 proc.capState.store (0);
-                static const float st[3] = { 0.6f, 0.85f, 1.0f };
+                static const float st[3] = { 0.5f, 0.75f, 1.0f };
                 state = State::Analyzing; status = "ANALIZANDO..."; progress = 0.0f;
                 worker = std::make_unique<Worker> (*this, std::move (cap), proc.getSampleRate(), st[strength]);
                 worker->startThread();
@@ -177,7 +177,7 @@ private:
             {
                 for (auto& kv : r.values) set (kv.first, kv.second);
                 rows = r.rows;
-                status = juce::String::fromUTF8 ("LISTO · ") + juce::String (juce::roundToInt (r.score)) + "% PARECIDO";
+                status = juce::String::fromUTF8 ("TERMINADO · ") + juce::String (juce::roundToInt (r.score)) + juce::String::fromUTF8 ("% IGUAL A LA REFERENCIA");
             }
             else status = juce::String::fromUTF8 ("NO ENCONTRÉ VOZ: SUBÍ EL VOLUMEN");
         }

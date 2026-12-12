@@ -326,7 +326,8 @@ inline Result run(const std::vector<float>& cap, double sr, float currentInGain,
 // AJUSTAR A MI VOZ: compara el balance de tu voz (con tu micrófono y tu sala) contra el de las voces con las que
 // se calibraron todos los presets y corrige la diferencia con un EQ de entrada + nivel. No toca el preset:
 // sirve para cualquier preset, y se mantiene al cambiar de preset.
-inline const float* refProfile() { static const float r[kBands] = { -15.5f, -16.5f, 7.8f, 4.5f, 3.9f, -4.8f, -15.9f, -21.9f, -27.1f, -35.9f }; return r; }
+// referencia: voz cruda grabada con Sony C-800G (toma que el usuario eligió como "perfectamente grabada")
+inline const float* refProfile() { static const float r[kBands] = { -10.9f, -22.0f, 4.5f, 5.6f, 2.6f, -2.1f, -10.0f, -12.5f, -14.0f, -22.1f }; return r; }
 constexpr float kRefRms = -18.4f;
 
 inline void applyMatchEq(std::vector<float>& x, double sr, const float* G, float trimDb)
@@ -364,9 +365,9 @@ inline Result runMatch(const std::vector<float>& cap, double sr, float strength,
     {
         const float diff = raw[b];
         if (b <= 1) D[b] = diff < -6.0f ? juce::jmax(-6.0f, (diff + 6.0f) * 0.6f) : 0.0f;   // graves: solo se saca el retumbe de más
-        else if (b == 2) D[b] = juce::jlimit(-5.0f, 5.0f, diff);                              // cuerpo / efecto de proximidad
-        else if (b == 9) D[b] = juce::jlimit(-7.0f, 5.0f, diff);
-        else D[b] = juce::jlimit(-7.0f, 7.0f, diff);
+        else if (b == 2) D[b] = juce::jlimit(-4.0f, 3.0f, diff);                              // cuerpo / efecto de proximidad
+        else if (b == 9) D[b] = juce::jlimit(-5.0f, 4.0f, diff);
+        else D[b] = juce::jlimit(-5.0f, 5.0f, diff);                                            // corrección moderada: no deforma la voz
     }
     float Ds[kBands];
     for (int b = 0; b < kBands; ++b)
