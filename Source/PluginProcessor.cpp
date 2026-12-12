@@ -442,7 +442,9 @@ void OhRightVoxAudioProcessor::prepareToPlay(double sampleRate, int samplesPerBl
     laLen = juce::jmax(1, (int) std::lround(sampleRate * 0.002));
     for (auto& b : laBuf) b.assign((size_t) laLen, 0.0f);
     laPos = 0;
-    setLatencySamples(laLen);
+    setLatencySamples(laLen + orvdsp::Os2::delay * kMaxOs);
+    for (auto& b : compBuf) b.assign(512, 0.0f);
+    compW = 0; compCur = compPrev = -1; compX = 1.0f;
     fdn.prepare(sampleRate); fdn.reset(); revDuckEnv = 0.0f; revDuckGain = 1.0f;
     {
         juce::dsp::ProcessSpec ds { sampleRate, (juce::uint32) samplesPerBlock, 2 };
@@ -922,11 +924,9 @@ void OhRightVoxAudioProcessor::processBlock(juce::AudioBuffer<float>& buffer, ju
     auto dbg = [](float db) { return juce::Decibels::decibelsToGain(db); };
     // PRE-73
     const bool preOnP = P("preOn") > 0.5f, prePhaseP = P("prePhase") > 0.5f, preEqP = P("preEq") > 0.5f;
-    {   // latencia: cada saturador sobremuestreado retrasa Os2::delay muestras; se le informa al DAW para que lo compense
-        const int nOs = (c76On ? 1 : 0) + (laOn ? 1 : 0) + (vtOn && vtTubes ? 2 : 0) + (eqColorOn ? 1 : 0) + (preOnP ? 1 : 0) + (sfxActive && mxTape > 0.0f ? 1 : 0);
-        const int lat = laLen + orvdsp::Os2::delay * nOs;
-        if (lat != getLatencySamples()) setLatencySamples(lat);
-    }
+    // latencia FIJA: cada saturador sobremuestreado retrasa Os2::delay muestras; lo que no se usa se completa
+    // con un retardo al final, así el DAW ve siempre el mismo número (si cambiara, Ableton reinicia el plugin)
+    const int nOsBlock = (c76On ? 1 : 0) + (laOn ? 1 : 0) + (vtOn && vtTubes ? 2 : 0) + (eqColorOn ? 1 : 0) + (preOnP ? 1 : 0) + (sfxActive && mxTape > 0.0f ? 1 : 0);
     const int preHpfIdx = juce::roundToInt(P("preHpf")), preMidIdx = juce::roundToInt(P("preMidF")), preLfIdx = juce::roundToInt(P("preLfF"));
     float preDriveDb = juce::roundToInt(P("preSrc")) == 0 ? 14.0f - 2.0f * (float) juce::roundToInt(P("preMic"))
                                                           : -14.0f + 3.0f * (float) juce::roundToInt(P("preLine"));
@@ -1953,6 +1953,28 @@ void OhRightVoxAudioProcessor::processBlock(juce::AudioBuffer<float>& buffer, ju
         }
     }
 
+    {   // compensación de latencia (ver kMaxOs): la señal procesada y la seca salen con el mismo retraso total
+        const int want = orvdsp::Os2::delay * (kMaxOs - juce::jlimit(0, kMaxOs, nOsBlock));
+        if (compCur < 0) { compCur = compPrev = want; compX = 1.0f; }
+        if (want != compCur && compX >= 1.0f) { compPrev = compCur; compCur = want; compX = 0.0f; }
+        const float kx = 1.0f / (0.02f * sr);
+        const int dryD = orvdsp::Os2::delay * kMaxOs;
+        for (int n = 0; n < numSamples; ++n)
+        {
+            for (int c = 0; c < numCh && c < 2; ++c)
+            {
+                auto& wb = compBuf[c]; auto& db = compBuf[c + 2];
+                float* d = buffer.getWritePointer(c);
+                wb[(size_t) compW] = d[n];
+                const float a = wb[(size_t) ((compW - compCur) & 511)], b = wb[(size_t) ((compW - compPrev) & 511)];
+                d[n] = b + (a - b) * compX;                                   // cambio de retraso con fundido (sin clic)
+                db[(size_t) compW] = dryBuf.getReadPointer(c)[n];
+                dryBuf.getWritePointer(c)[n] = db[(size_t) ((compW - dryD) & 511)];
+            }
+            compX = juce::jmin(1.0f, compX + kx);
+            compW = (compW + 1) & 511;
+        }
+    }
     {
         const float kB = 1.0f - std::exp(-1.0f / (0.015f * sr));
         const float tgt = bypassed ? 0.0f : 1.0f;

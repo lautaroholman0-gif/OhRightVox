@@ -690,6 +690,8 @@ private:
     juce::dsp::LinkwitzRileyFilter<float> dsXo;
     orvdsp::SolaShifter pitchSh;
     float dFull = 0.0f;   // MULTI: nivel de toda la voz
+    static constexpr int kMaxOs = 7;   // saturadores sobremuestreados posibles en la cadena (latencia fija)
+    std::vector<float> compBuf[4]; int compW = 0, compCur = -1, compPrev = -1; float compX = 1.0f;
     float modFade[32]; float modTgt[32] {}; float outGainSm = -1.0f, inGainSm = -1.0f;   // fundidos al prender/apagar y perillas suaves
     Filter matchF[2][10]; float matchCache[11] = { -99.0f };    // de-esser: corte de bandas que suma plano
     float dsE = 0.0f, dsB = 0.0f;
