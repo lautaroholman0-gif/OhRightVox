@@ -107,7 +107,7 @@ private:
     pui::PButton talk { juce::String (juce::CharPointer_UTF8 ("[ ● HABLAR ]")) }, bypassBtn { "BYPASS" };
     juce::TextEditor cmd;
     std::unique_ptr<juce::AudioProcessorValueTreeState::ButtonAttachment> bypassAtt;
-    juce::Rectangle<int> presetArea, prevArea, nextArea, logoArea, abArea[2], myVoiceArea;
+    juce::Rectangle<int> presetArea, prevArea, nextArea, logoArea, abArea[2], myVoiceArea, bigVoiceArea;
 
     juce::String reply, heard;
     float replyAlpha = 0.0f;

@@ -687,12 +687,21 @@ OhRightVoxAudioProcessorEditor::OhRightVoxAudioProcessorEditor (OhRightVoxAudioP
     sizeReady = true;
     setWantsKeyboardFocus (false);
 
-    // fondo: grano muy suave
+    // fondo "Niebla": nubes blancas suaves sobre gris muy claro + grano finito
     noise = juce::Image (juce::Image::ARGB, W, H, true);
     {
         juce::Graphics ng (noise);
+        auto blob = [&ng] (float x, float y, float rx, float ry, float a)
+        {
+            juce::ColourGradient cg (juce::Colours::white.withAlpha (a), x, y, juce::Colours::white.withAlpha (0.0f), x + rx, y, true);
+            ng.setGradientFill (cg); ng.fillEllipse (x - rx, y - ry, rx * 2, ry * 2);
+        };
+        blob (260.0f, 640.0f, 520.0f, 360.0f, 0.95f);
+        blob (900.0f, 690.0f, 520.0f, 300.0f, 0.90f);
+        blob (980.0f, 40.0f, 380.0f, 240.0f, 0.70f);
+        blob (590.0f, 380.0f, 420.0f, 300.0f, 0.55f);
         pui::Rng rng (5);
-        for (int i = 0; i < 16000; ++i) pui::dot (ng, rng.next() * W, rng.next() * H, 0.07f * rng.next());
+        for (int i = 0; i < 9000; ++i) pui::dot (ng, rng.next() * W, rng.next() * H, 0.05f * rng.next());
     }
 
     addAndMakeVisible (ring);
@@ -716,7 +725,7 @@ OhRightVoxAudioProcessorEditor::OhRightVoxAudioProcessorEditor (OhRightVoxAudioP
     cmd.setColour (juce::TextEditor::outlineColourId, pui::white (0.2f));
     cmd.setColour (juce::TextEditor::focusedOutlineColourId, pui::white (0.6f));
     cmd.setColour (juce::TextEditor::textColourId, pui::white (0.95f));
-    cmd.setColour (juce::CaretComponent::caretColourId, juce::Colours::white);
+    cmd.setColour (juce::CaretComponent::caretColourId, pui::kInk);
     cmd.setTextToShowWhenEmpty (juce::String (juce::CharPointer_UTF8 ("hablale o escribí: \"poné el preset de joji\"")), pui::white (0.3f));
     cmd.onReturnKey = [this] { runCommand (cmd.getText()); cmd.clear(); listening = false; };
     cmd.onTextChange = [this] { lastTyped = juce::Time::currentTimeMillis(); };
@@ -778,7 +787,8 @@ void OhRightVoxAudioProcessorEditor::resized()
     nextArea = { W / 2 + 160, 30, 30, 26 };
     abArea[0] = { W / 2 + 205, 30, 26, 26 };
     abArea[1] = { W / 2 + 233, 30, 26, 26 };
-    myVoiceArea = { W / 2 + 272, 30, 72, 26 };
+    myVoiceArea = { W / 2 + 268, 27, 92, 32 };
+    bigVoiceArea = currentPage == -1 ? juce::Rectangle<int> { W / 2 - 110, 662, 220, 42 } : juce::Rectangle<int>();
     // todo lo de adentro se escala igual (la esquina para achicar queda afuera de la escala)
     const auto tf = juce::AffineTransform::scale (uiScale);
     for (auto* c : { (juce::Component*) &list, (juce::Component*) &ring, (juce::Component*) &talk, (juce::Component*) &cmd, (juce::Component*) &bypassBtn })
@@ -789,7 +799,7 @@ void OhRightVoxAudioProcessorEditor::resized()
 
 void OhRightVoxAudioProcessorEditor::paint (juce::Graphics& g)
 {
-    g.fillAll (juce::Colours::black);
+    g.fillAll (pui::kPaper);
     g.addTransform (juce::AffineTransform::scale (uiScale));
     g.drawImageAt (noise, 0, 0);
     // logo
@@ -813,15 +823,32 @@ void OhRightVoxAudioProcessorEditor::paint (juce::Graphics& g)
     {
         const bool mv = proc.parameters.getRawParameterValue ("matchOn")->load() > 0.5f;
         const auto r = myVoiceArea.toFloat().reduced (2.0f);
-        if (mv)
+        // botón dorado bien visible (arriba en todas las pantallas y grande debajo del círculo en el inicio)
+        auto drawVoice = [&g, mv, this] (juce::Rectangle<float> rr, bool big)
         {
-            pui::Rng rng (99u);
-            const int n = (int) (r.getWidth() * r.getHeight() * 0.5f);
-            for (int i = 0; i < n; ++i) pui::dot (g, r.getX() + rng.next() * r.getWidth(), r.getY() + rng.next() * r.getHeight(), 0.15f + 0.6f * rng.next());
-            g.setColour (juce::Colours::black.withAlpha (0.7f)); g.fillRect (r.withSizeKeepingCentre (56.0f, 14.0f));
-        }
-        else { g.setColour (pui::white (currentPage == 30 ? 0.8f : 0.3f)); g.drawRect (r, 1.0f); }
-        pui::text (g, "MI VOZ", (float) myVoiceArea.getCentreX(), 48, 10.5f, mv || currentPage == 30 ? 0.95f : 0.55f, juce::Justification::centred, mv, 80);
+            g.setColour (pui::kGold.withAlpha (currentPage == 30 || mv ? 1.0f : 0.88f));
+            g.fillRoundedRectangle (rr, rr.getHeight() * 0.5f);
+            if (currentPage == 30) { g.setColour (pui::kInk); g.drawRoundedRectangle (rr.reduced (1.0f), rr.getHeight() * 0.5f, 1.5f); }
+            // micrófono
+            const float s = big ? 1.3f : 1.0f, mx = rr.getX() + (big ? 26.0f : 17.0f), my = rr.getCentreY();
+            g.setColour (pui::kInk);
+            g.drawRoundedRectangle (mx - 3.5f * s, my - 8.0f * s, 7.0f * s, 11.0f * s, 3.5f * s, 1.6f);
+            juce::Path u; u.addCentredArc (mx, my - 1.0f * s, 6.5f * s, 6.5f * s, 0.0f, juce::MathConstants<float>::halfPi, juce::MathConstants<float>::halfPi * 3.0f, true);
+            g.strokePath (u, juce::PathStrokeType (1.6f));
+            g.drawLine (mx, my + 5.5f * s, mx, my + 8.5f * s, 1.6f);
+            g.setFont (pui::mono (big ? 14.0f : 11.5f, true));
+            g.drawText ("MI VOZ", rr.withTrimmedLeft (big ? 44.0f : 28.0f).withTrimmedRight (big ? 14.0f : 16.0f).withHeight (big ? rr.getHeight() * 0.62f : rr.getHeight()),
+                        big ? juce::Justification::bottomLeft : juce::Justification::centredLeft);
+            if (big)
+            {
+                g.setFont (pui::mono (9.5f));
+                g.drawText (mv ? juce::String (juce::CharPointer_UTF8 ("ajustado a tu micrófono")) : juce::String (juce::CharPointer_UTF8 ("ajustá a tu micrófono")),
+                            rr.withTrimmedLeft (44.0f).withTrimmedTop (rr.getHeight() * 0.58f), juce::Justification::topLeft);
+            }
+            if (mv) g.fillEllipse (rr.getRight() - (big ? 22.0f : 14.0f), rr.getCentreY() - 3.5f, 7.0f, 7.0f);   // activo
+        };
+        drawVoice (r, false);
+        if (! bigVoiceArea.isEmpty()) drawVoice (bigVoiceArea.toFloat(), true);
     }
     // entrada
     pui::text (g, juce::String (juce::CharPointer_UTF8 ("● IN  ")) + (inLevel < -90.0f ? juce::String (juce::String (juce::CharPointer_UTF8 ("-∞"))) : juce::String (inLevel, 1)) + " dB", (float) (currentPage == -1 ? W - 44 : W - 120), 46, 10.0f, 0.55f, juce::Justification::centredRight, false, 220);
@@ -857,7 +884,7 @@ void OhRightVoxAudioProcessorEditor::mouseDown (const juce::MouseEvent& e)
         openPage (currentPage);
         repaint();
     }
-    else if (myVoiceArea.contains (pos)) openPage (currentPage == 30 ? -1 : 30);
+    else if (myVoiceArea.contains (pos) || bigVoiceArea.contains (pos)) openPage (currentPage == 30 ? -1 : 30);
     else if (logoArea.contains (pos)) openPage (-1);
 }
 

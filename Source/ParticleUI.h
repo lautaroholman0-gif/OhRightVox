@@ -2,7 +2,7 @@
 #include <JuceHeader.h>
 #include "PluginProcessor.h"
 
-// Estética v33: fondo negro, líneas finas blancas y controles hechos de partículas.
+// Estética v0.9 "Niebla": fondo blanco con niebla, tinta gris oscura y controles hechos de partículas.
 namespace pui
 {
     inline juce::Font mono (float h, bool bold = false)
@@ -10,7 +10,12 @@ namespace pui
         return juce::Font (juce::FontOptions (juce::Font::getDefaultMonospacedFontName(), h, bold ? juce::Font::bold : juce::Font::plain));
     }
 
-    inline juce::Colour white (float a) { return juce::Colours::white.withAlpha (juce::jlimit (0.0f, 1.0f, a)); }
+    // paleta clara: "white(a)" quedó como nombre histórico = la TINTA de la interfaz con transparencia
+    const juce::Colour kInk   { 0xff16181b };
+    const juce::Colour kPaper { 0xffe9ebed };   // fondo
+    const juce::Colour kCard  { 0xfff7f8f9 };   // paneles / perillas
+    const juce::Colour kGold  { 0xffb8873e };   // dorado del visor: lo activo y MI VOZ
+    inline juce::Colour white (float a) { return kInk.withAlpha (juce::jlimit (0.0f, 1.0f, a)); }
 
     // ruido determinístico (las partículas no "tiemblan" al repintar si no cambia el valor)
     struct Rng
@@ -79,8 +84,15 @@ namespace pui
             const float av = s0 + (s1 - s0) * (float) norm;
             Rng rng ((uint32_t) (getName().hashCode() + (int) (norm * 1000.0)));
 
-            g.setColour (white (0.25f));
-            g.drawEllipse (cx - r, cy - r, r * 2, r * 2, 1.0f);
+            // cuerpo de la perilla: blanco mate con sombra suave (estética Niebla)
+            {
+                const float fr = r * 0.86f;
+                juce::ColourGradient sh (kInk.withAlpha (0.16f), cx, cy + fr * 0.25f, kInk.withAlpha (0.0f), cx, cy + fr * 0.25f + fr * 1.25f, true);
+                g.setGradientFill (sh); g.fillEllipse (cx - fr * 1.25f, cy + fr * 0.25f - fr * 1.25f, fr * 2.5f, fr * 2.5f);
+                juce::ColourGradient face (juce::Colours::white, cx, cy - fr, kCard.darker (0.04f), cx, cy + fr, false);
+                g.setGradientFill (face); g.fillEllipse (cx - fr, cy - fr, fr * 2, fr * 2);
+                g.setColour (white (0.12f)); g.drawEllipse (cx - fr, cy - fr, fr * 2, fr * 2, 1.0f);
+            }
 
             const int n = scale.size();
             int sel = -1;
@@ -98,23 +110,20 @@ namespace pui
                         dot (g, cx + (r + 7) * dx + rng.gauss() * 4.0f, cy + (r + 7) * dy + rng.gauss() * 4.0f, rng.next());
             }
 
-            // arco de partículas
-            const int cnt = stepped ? 0 : (int) (700.0f * (float) norm * r / 40.0f);
-            for (int i = 0; i < cnt; ++i)
+            // arco del valor en dorado (con un poco de polvo de partículas alrededor)
+            if (! stepped && norm > 0.001)
             {
-                const float a = s0 + (av - s0) * rng.next();
-                const float rr = r + rng.gauss() * 3.0f;
-                dot (g, cx + rr * std::cos (a), cy + rr * std::sin (a), 0.15f + 0.85f * rng.next());
-            }
-            for (int i = 0; i < (int) (r * 6); ++i)
-            {
-                const float rr = r * 0.82f * std::sqrt (rng.next()), a = rng.next() * 6.2832f;
-                dot (g, cx + rr * std::cos (a), cy + rr * std::sin (a), 0.12f * rng.next());
+                juce::Path arc; arc.addCentredArc (cx, cy, r, r, 0.0f, s0 + juce::MathConstants<float>::halfPi, av + juce::MathConstants<float>::halfPi, true);
+                g.setColour (kGold); g.strokePath (arc, juce::PathStrokeType (r > 30 ? 2.6f : 2.0f, juce::PathStrokeType::curved, juce::PathStrokeType::rounded));
+                const int cnt = (int) (160.0f * (float) norm * r / 40.0f);
+                for (int i = 0; i < cnt; ++i)
+                {
+                    const float a = s0 + (av - s0) * rng.next(), rr = r + rng.gauss() * 4.0f;
+                    g.setColour (kGold.withAlpha (0.15f + 0.5f * rng.next())); g.fillRect (cx + rr * std::cos (a), cy + rr * std::sin (a), 1.0f, 1.0f);
+                }
             }
             g.setColour (white (0.95f));
-            g.drawLine (cx + r * 0.12f * std::cos (av), cy + r * 0.12f * std::sin (av), cx + r * 0.86f * std::cos (av), cy + r * 0.86f * std::sin (av), r > 30 ? 2.4f : 1.8f);
-            for (int k = 0; k < 60; ++k)
-                dot (g, cx + r * 0.86f * std::cos (av) + rng.gauss() * 2.5f, cy + r * 0.86f * std::sin (av) + rng.gauss() * 2.5f, rng.next());
+            g.drawLine (cx + r * 0.18f * std::cos (av), cy + r * 0.18f * std::sin (av), cx + r * 0.74f * std::cos (av), cy + r * 0.74f * std::sin (av), r > 30 ? 2.6f : 2.0f);
 
             text (g, name, cx, b.getBottom() - 18.0f, 10.0f, 0.85f, juce::Justification::centred, true, b.getWidth() + 40);
             const auto vt = valueText ? valueText (getValue()) : getTextFromValue (getValue());
@@ -143,9 +152,7 @@ namespace pui
             const bool on = getToggleState();
             if (on)
             {
-                Rng rng ((uint32_t) getButtonText().hashCode());
-                const int n = (int) (b.getWidth() * b.getHeight() * 0.55f);
-                for (int i = 0; i < n; ++i) dot (g, b.getX() + rng.next() * b.getWidth(), b.getY() + rng.next() * b.getHeight(), 0.2f + 0.75f * rng.next());
+                g.setColour (kInk); g.fillRoundedRectangle (b, 4.0f);
             }
             else
             {
@@ -153,13 +160,8 @@ namespace pui
                 g.drawRect (b, 1.0f);
             }
             g.setFont (mono (10.5f, on));
-            g.setColour (on ? juce::Colours::black.withAlpha (0.85f) : white (over ? 0.95f : 0.65f));
-            if (on)
-            {   // texto legible sobre las partículas
-                g.setColour (juce::Colours::black.withAlpha (0.65f));
-                g.fillRect (b.withSizeKeepingCentre (juce::jmin (b.getWidth() - 6, (float) getButtonText().length() * 7.0f + 8), 14.0f));
-                g.setColour (white (1.0f));
-            }
+            g.setColour (white (over ? 0.95f : 0.65f));
+            if (on) g.setColour (kCard);
             g.drawText (getButtonText(), b, juce::Justification::centred);
         }
     };
@@ -185,15 +187,11 @@ namespace pui
                 auto r = cell (i).reduced (2.0f);
                 if (i == sel)
                 {
-                    Rng rng ((uint32_t) (i * 77 + 3));
-                    const int cnt = (int) (r.getWidth() * r.getHeight() * 0.55f);
-                    for (int k = 0; k < cnt; ++k) dot (g, r.getX() + rng.next() * r.getWidth(), r.getY() + rng.next() * r.getHeight(), 0.2f + 0.75f * rng.next());
-                    g.setColour (juce::Colours::black.withAlpha (0.65f));
-                    g.fillRect (r.withSizeKeepingCentre (juce::jmin (r.getWidth() - 4, (float) labels[i].length() * 7.0f + 8), 14.0f));
+                    g.setColour (kInk); g.fillRoundedRectangle (r, 4.0f);
                 }
                 else { g.setColour (white (0.3f)); g.drawRect (r, 1.0f); }
                 g.setFont (mono (10.5f, i == sel));
-                g.setColour (white (i == sel ? 1.0f : 0.6f));
+                g.setColour (i == sel ? kCard : white (0.6f));
                 g.drawText (labels[i], r, juce::Justification::centred);
             }
         }
@@ -236,16 +234,16 @@ namespace pui
         void paintVintage (juce::Graphics& g)
         {
             auto b = getLocalBounds().toFloat().reduced (2.0f);
-            g.setColour (juce::Colour (0xff15130f)); g.fillRoundedRectangle (b, 6.0f);
+            g.setColour (kCard); g.fillRoundedRectangle (b, 6.0f); g.setColour (white (0.14f)); g.drawRoundedRectangle (b.reduced (0.5f), 6.0f, 1.0f);
             auto f = b.reduced (7.0f);
-            juce::ColourGradient cg (juce::Colour (0xfff3e3b5), f.getCentreX(), f.getY(), juce::Colour (0xffd9bf7e), f.getCentreX(), f.getBottom(), false);
+            juce::ColourGradient cg (juce::Colours::white, f.getCentreX(), f.getY(), juce::Colour (0xfff1efea), f.getCentreX(), f.getBottom(), false);
             g.setGradientFill (cg); g.fillRoundedRectangle (f, 3.0f);
             const float cx = f.getCentreX(), cy = f.getBottom() + f.getHeight() * 0.30f;
             const float r = juce::jmin (f.getHeight() * 0.95f, (f.getWidth() - 34.0f) / 1.18f - f.getHeight() * 0.15f);
             const float a0 = -juce::MathConstants<float>::pi * 0.70f, a1 = -juce::MathConstants<float>::pi * 0.30f;
             auto ang = [&] (float dbVu) { return a0 + (a1 - a0) * (vuPos (dbVu) - vuPos (-20.0f)) / (1.0f - vuPos (-20.0f)); };
             auto pt = [&] (float a, float rr) { return juce::Point<float> (cx + rr * std::cos (a), cy + rr * std::sin (a)); };
-            const auto ink = juce::Colour (0xff1c1a16), red = juce::Colour (0xffc0281e);
+            const auto ink = kInk, red = kGold;
             // arco negro (-20..0) y rojo (0..+3)
             auto arc = [&] (float d0, float d1, juce::Colour c, float th)
             { juce::Path p; p.addCentredArc (cx, cy, r, r, 0.0f, ang (d0) + juce::MathConstants<float>::halfPi, ang (d1) + juce::MathConstants<float>::halfPi, true);
@@ -281,8 +279,8 @@ namespace pui
             const float a = ang (-value);
             g.setColour (ink); g.drawLine (juce::Line<float> (pt (a, f.getHeight() * 0.42f), pt (a, r + f.getHeight() * 0.05f)), 1.6f);
             // tapa del pivote (la sombra de abajo del original)
-            g.setColour (juce::Colour (0xff15130f)); g.fillRect (f.withTop (f.getBottom() - f.getHeight() * 0.12f));
-            g.setColour (juce::Colours::white.withAlpha (0.75f));
+            g.setColour (kCard); g.fillRect (f.withTop (f.getBottom() - f.getHeight() * 0.12f));
+            g.setColour (white (0.75f));
             g.setFont (juce::FontOptions (9.0f).withStyle ("Bold"));
             g.drawText (label + "   -" + juce::String (juce::jmax (0.0f, value), 1) + " dB", f.withTop (f.getBottom() - f.getHeight() * 0.12f), juce::Justification::centred);
             g.setColour (juce::Colours::white.withAlpha (0.10f)); g.fillRoundedRectangle (f.withHeight (f.getHeight() * 0.22f), 3.0f);   // reflejo del vidrio
@@ -335,8 +333,8 @@ namespace pui
         {
             const int ns = juce::jmax (1, (int) steps.size());
             auto b = getLocalBounds().toFloat();
-            g.setColour (juce::Colour (0xff0e0f12)); g.fillRoundedRectangle (b, 6.0f);
-            g.setColour (juce::Colours::white.withAlpha (0.12f)); g.drawRoundedRectangle (b.reduced (0.5f), 6.0f, 1.0f);
+            g.setColour (kCard); g.fillRoundedRectangle (b, 6.0f);
+            g.setColour (white (0.14f)); g.drawRoundedRectangle (b.reduced (0.5f), 6.0f, 1.0f);
             auto in = b.reduced (18.0f, 14.0f);
             const float slot = in.getWidth() / (float) ns, ledW = slot * 0.62f, ledH = juce::jmin (in.getHeight() * 0.42f, 26.0f);
             for (int i = 0; i < ns && i < (int) steps.size(); ++i)
@@ -345,14 +343,14 @@ namespace pui
                 const float st = steps[(size_t) i]; const bool lit = value >= st - 0.05f, held = ! lit && peakHold >= st - 0.05f;
                 const auto c = i < ns * 4 / 9 ? juce::Colour (0xff3ddc6a) : (i < ns * 7 / 9 ? juce::Colour (0xffffc93c) : juce::Colour (0xffff3b30));
                 auto led = juce::Rectangle<float> (ledW, ledH).withCentre ({ x, in.getY() + ledH * 0.5f + 2.0f });
-                if (lit) { g.setColour (c.withAlpha (0.35f)); g.fillRoundedRectangle (led.expanded (5.0f), 6.0f); }
-                g.setColour (lit ? c : (held ? c.withAlpha (0.45f) : c.withAlpha (0.10f)));
+                if (lit) { g.setColour (c.withAlpha (0.25f)); g.fillRoundedRectangle (led.expanded (4.0f), 6.0f); }
+                g.setColour (lit ? c : (held ? c.withAlpha (0.45f) : c.withAlpha (0.16f)));
                 g.fillRoundedRectangle (led, 3.0f);
-                g.setColour (juce::Colours::white.withAlpha (lit ? 0.9f : 0.45f));
+                g.setColour (white (lit ? 0.9f : 0.5f));
                 g.setFont (juce::FontOptions (11.0f).withStyle ("Bold"));
                 g.drawText (juce::String ((int) steps[(size_t) i]), juce::Rectangle<float> (slot, 14.0f).withCentre ({ x, led.getBottom() + 14.0f }), juce::Justification::centred);
             }
-            g.setColour (juce::Colours::white.withAlpha (0.55f));
+            g.setColour (white (0.6f));
             g.setFont (juce::FontOptions (10.0f).withStyle ("Bold"));
             g.drawText (title, in.withTop (in.getBottom() - 12.0f), juce::Justification::centredLeft);
             g.drawText ((value >= 0.05f ? "-" : "") + juce::String (juce::jmax (0.0f, value), 1) + " dB", in.withTop (in.getBottom() - 12.0f), juce::Justification::centredRight);
@@ -439,7 +437,7 @@ namespace pui
                     *px = (juce::uint8) juce::jmin (255, (int) *px + add);
                 }
             }
-            g.setColour (juce::Colours::white);
+            g.setColour (kInk.withAlpha (0.92f));   // el mismo círculo de partículas, en tinta sobre la niebla
             g.drawImageAt (img, 0, 0, true);
             if (centreText.isNotEmpty())
                 text (g, centreText, W * 0.5f, H * 0.5f + 4, small ? 8.0f : 10.0f, 0.5f, juce::Justification::centred, false, 120.0f);

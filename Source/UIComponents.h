@@ -7,21 +7,22 @@ namespace orv
 {
     namespace col
     {
-        const juce::Colour bg       { 0xff000000 };
-        const juce::Colour panelTop { 0xff0a0a0a };
-        const juce::Colour panelBot { 0xff050505 };
-        const juce::Colour well     { 0xff000000 };
-        const juce::Colour border   { 0xff3a3a3a };
-        const juce::Colour text     { 0xfff2f2f2 };
-        const juce::Colour dim      { 0xff8a8a8a };
-        const juce::Colour off      { 0xff4a4a4a };
-        const juce::Colour teal     { 0xffffffff };   // v33: blanco (estética partículas)
-        const juce::Colour magenta  { 0xffd0d0d0 };
-        const juce::Colour amber    { 0xffe6e6e6 };
-        const juce::Colour green    { 0xffcfcfcf };
-        const juce::Colour red      { 0xffffffff };
-        const juce::Colour coral    { 0xffbdbdbd };
-        const juce::Colour ink      { 0xff111111 };
+        // v0.9 "Niebla": tema claro (fondo blanco, tinta gris oscura, dorado para lo activo)
+        const juce::Colour bg       { 0xffe9ebed };
+        const juce::Colour panelTop { 0xfffbfbfc };
+        const juce::Colour panelBot { 0xfff2f3f5 };
+        const juce::Colour well     { 0xffffffff };
+        const juce::Colour border   { 0xffd5d8dc };
+        const juce::Colour text     { 0xff16181b };
+        const juce::Colour dim      { 0xff5a5f66 };
+        const juce::Colour off      { 0xffb9bdc3 };
+        const juce::Colour teal     { 0xff16181b };
+        const juce::Colour magenta  { 0xff3a3e44 };
+        const juce::Colour amber    { 0xffb8873e };
+        const juce::Colour green    { 0xff4a4e54 };
+        const juce::Colour red      { 0xffb8873e };
+        const juce::Colour coral    { 0xff6b7077 };
+        const juce::Colour ink      { 0xfff7f8f9 };   // texto sobre relleno oscuro
     }
 
     inline juce::Font font (float h, bool bold = false)
@@ -33,7 +34,7 @@ namespace orv
     {
         g.setColour (c.withAlpha (0.16f));
         g.strokePath (p, juce::PathStrokeType (w * 2.6f, juce::PathStrokeType::curved, juce::PathStrokeType::rounded));
-        g.setColour (c.interpolatedWith (juce::Colours::white, 0.82f));
+        g.setColour (c.interpolatedWith (col::text, 0.82f));
         g.strokePath (p, juce::PathStrokeType (juce::jmax (1.2f, w * 0.62f), juce::PathStrokeType::curved, juce::PathStrokeType::rounded));
     }
 
@@ -56,7 +57,7 @@ namespace orv
                 juce::ColourGradient in (juce::Colour (0xb0000000), 0.0f, b.getY(), juce::Colours::transparentBlack, 0.0f, b.getY() + 7.0f, false);
                 g.setGradientFill (in);
                 g.fillRoundedRectangle (b, 4.0f);
-                g.setColour (juce::Colours::white.withAlpha (0.10f));
+                g.setColour (col::text.withAlpha (0.10f));
                 g.drawLine (b.getX() + 3.0f, b.getBottom(), b.getRight() - 3.0f, b.getBottom(), 1.0f);
                 g.setColour (juce::Colour (0xff000000));
                 g.drawRoundedRectangle (b, 4.0f, 1.0f);
@@ -89,9 +90,9 @@ namespace orv
         void drawTooltip (juce::Graphics& g, const juce::String& text, int width, int height) override
         {
             auto r = juce::Rectangle<float> (0.0f, 0.0f, (float) width, (float) height).reduced (0.5f);
-            g.setColour (juce::Colour (0xcc101015));
+            g.setColour (juce::Colour (0xf2fbfbfc));
             g.fillRoundedRectangle (r, 7.0f);
-            g.setColour (juce::Colour (0xb09061ff));
+            g.setColour (col::border);
             g.drawRoundedRectangle (r, 7.0f, 1.0f);
             tipLayout (text, 250.0f).draw (g, juce::Rectangle<float> (11.0f, 8.0f, (float) width - 22.0f, (float) height - 16.0f));
         }
@@ -101,7 +102,7 @@ namespace orv
             setColour (juce::PopupMenu::backgroundColourId, col::panelTop);
             setColour (juce::PopupMenu::textColourId, col::text);
             setColour (juce::PopupMenu::headerTextColourId, col::dim);
-            setColour (juce::PopupMenu::highlightedBackgroundColourId, col::teal.withAlpha (0.35f));
+            setColour (juce::PopupMenu::highlightedBackgroundColourId, col::amber.withAlpha (0.28f));
             setColour (juce::PopupMenu::highlightedTextColourId, col::text);
             setColour (juce::TextButton::buttonColourId, col::well);
             setColour (juce::TextButton::textColourOffId, col::text);
@@ -286,12 +287,12 @@ namespace orv
                 const float x1 = c.x + sx * bodyR * 0.78f, y1 = c.y - cy * bodyR * 0.78f;
                 g.setColour (accent.withAlpha (0.35f));
                 g.drawLine (x0, y0, x1, y1, 5.0f);
-                g.setColour (juce::Colours::white);
+                g.setColour (col::text);
                 g.drawLine (x0, y0, x1, y1, 2.2f);
             }
             else
             {
-                g.setColour (teardrop || marks.size() > 1 ? juce::Colour (0xfff4ead0) : juce::Colours::white);
+                g.setColour (teardrop || marks.size() > 1 ? juce::Colour (0xfff4ead0) : col::text);
                 g.drawLine (c.x + sx * bodyR * 0.18f, c.y - cy * bodyR * 0.18f,
                             c.x + sx * bodyR * 0.88f, c.y - cy * bodyR * 0.88f, silver ? 3.0f : 3.2f);
             }
@@ -377,7 +378,7 @@ namespace orv
                 g.setGradientFill (juce::ColourGradient (on ? accent.withAlpha (0.30f) : juce::Colour (0xff2b2b32), 0.0f, r.getY(),
                                                          on ? accent.withAlpha (0.14f) : juce::Colour (0xff141418), 0.0f, r.getBottom(), false));
                 g.fillRoundedRectangle (r, 6.0f);
-                g.setColour (juce::Colours::white.withAlpha (on ? 0.14f : 0.10f));   // luz en el borde de arriba: botón en relieve
+                g.setColour (col::text.withAlpha (on ? 0.14f : 0.10f));   // luz en el borde de arriba: botón en relieve
                 g.drawLine (r.getX() + 5.0f, r.getY() + 1.2f, r.getRight() - 5.0f, r.getY() + 1.2f, 1.0f);
                 g.setColour (on ? accent : (hover ? col::dim : col::border));
                 g.drawRoundedRectangle (r, 6.0f, 1.3f);
@@ -642,7 +643,7 @@ namespace orv
                     g.setGradientFill (juce::ColourGradient (on ? accent.withAlpha (0.30f) : juce::Colour (0xff2b2b32), 0.0f, r.getY(),
                                                              on ? accent.withAlpha (0.12f) : juce::Colour (0xff141418), 0.0f, r.getBottom(), false));
                     g.fillRoundedRectangle (r, 6.0f);
-                    g.setColour (juce::Colours::white.withAlpha (0.10f));
+                    g.setColour (col::text.withAlpha (0.10f));
                     g.drawLine (r.getX() + 5.0f, r.getY() + 1.2f, r.getRight() - 5.0f, r.getY() + 1.2f, 1.0f);
                     g.setColour (on ? accent : col::border);
                     g.drawRoundedRectangle (r, 6.0f, on ? 1.6f : 1.0f);
@@ -748,15 +749,15 @@ namespace orv
         void drawFrame (juce::Graphics& g) const
         {
             auto b = getLocalBounds().toFloat().reduced (0.5f);
-            g.setColour (juce::Colours::black);
+            g.setColour (col::well);
             g.fillRect (b);
-            g.setColour (juce::Colours::white.withAlpha (0.14f));
+            g.setColour (col::text.withAlpha (0.14f));
             g.drawRect (b, 1.0f);
         }
 
         void line (juce::Graphics& g, float x1, float y1, float x2, float y2, float alpha = 0.12f) const
         {
-            g.setColour (juce::Colours::white.withAlpha (alpha));
+            g.setColour (col::text.withAlpha (alpha));
             g.drawLine (x1, y1, x2, y2, 1.0f);
         }
 
@@ -801,7 +802,7 @@ namespace orv
             if (on && liveInDb > -60.0f)
             {
                 const float li = juce::jmin (liveInDb, 0.0f);
-                g.setColour (juce::Colours::white);
+                g.setColour (col::text);
                 g.fillEllipse (xDb (li) - 4.0f, yDb (li >= thr ? li : -60.0f) - 4.0f, 8.0f, 8.0f);
             }
             if (on && liveGrDb > 0.5f)
@@ -867,7 +868,7 @@ namespace orv
             g.setFont (font (11.0f, true));
             g.drawText (formatFreq (freq), r.withHeight (16.0f), juce::Justification::centred);
 
-            g.setColour (juce::Colour (0xff1b2028));
+            g.setColour (col::panelBot);
             g.fillRoundedRectangle (bar, 4.0f);
             const float h = bar.getHeight() * juce::jlimit (0.0f, 1.0f, liveGrDb / 15.0f);
             g.setColour (on ? col::red : col::off);
@@ -1057,7 +1058,7 @@ namespace orv
                 juce::Path spf (sp); spf.lineTo (r.getRight(), r.getBottom()); spf.lineTo (r.getX(), r.getBottom()); spf.closeSubPath();
                 g.setGradientFill (juce::ColourGradient (juce::Colour (0xff6f7cff).withAlpha (0.28f), 0.0f, r.getY(), juce::Colour (0xff6f7cff).withAlpha (0.04f), 0.0f, r.getBottom(), false));
                 g.fillPath (spf);
-                g.setColour (juce::Colours::white.withAlpha (0.25f));
+                g.setColour (col::text.withAlpha (0.25f));
                 g.strokePath (sp, juce::PathStrokeType (1.0f));
             }
 
@@ -1123,9 +1124,9 @@ namespace orv
                 g.setColour (nc.withAlpha (i == selected || i == hover ? 0.22f : 0.10f)); g.fillPath (bf);
                 g.setColour (nc.withAlpha (0.55f)); g.strokePath (bc, juce::PathStrokeType (1.0f));
             }
-            g.setColour (juce::Colours::white.withAlpha (0.06f));
+            g.setColour (col::text.withAlpha (0.06f));
             g.fillPath (fill);
-            strokeGlow (g, curve, juce::Colours::white, 2.2f);
+            strokeGlow (g, curve, col::text, 2.2f);
 
             // puntos
             std::vector<juce::Rectangle<float>> placedLabels;
@@ -1147,16 +1148,16 @@ namespace orv
                 }
                 if (soloed)
                 {
-                    g.setColour (juce::Colours::white);
+                    g.setColour (col::text);
                     g.drawEllipse (p.x - 17.0f, p.y - 17.0f, 34.0f, 34.0f, 2.4f);
                 }
                 if (! band)   // LOW CUT / HIGH CUT: rombo
                 {
                     juce::Path dm;
                     dm.addQuadrilateral (p.x, p.y - rad - 1.0f, p.x + rad + 1.0f, p.y, p.x, p.y + rad + 1.0f, p.x - rad - 1.0f, p.y);
-                    g.setColour (nodeOn ? juce::Colour (0xfff1f1f4) : juce::Colour (0xff0b0b0e));
+                    g.setColour (nodeOn ? col::well : col::panelBot);
                     g.fillPath (dm);
-                    g.setColour (nodeOn ? (isSel ? col::teal : juce::Colour (0xff0a1218)) : col::off);
+                    g.setColour (nodeOn ? (isSel ? col::teal : col::panelBot) : col::off);
                     g.strokePath (dm, juce::PathStrokeType (isSel ? 2.4f : 2.0f));
                     g.setColour (nodeOn ? col::text : col::off);
                     g.setFont (font (10.0f, true));
@@ -1167,9 +1168,9 @@ namespace orv
                 {
                     g.setColour (n.colour);
                     g.fillEllipse (p.x - rad, p.y - rad, rad * 2.0f, rad * 2.0f);
-                    g.setColour (isSel ? juce::Colours::white : juce::Colour (0xff0a1218));
+                    g.setColour (isSel ? col::text : col::panelBot);
                     g.drawEllipse (p.x - rad, p.y - rad, rad * 2.0f, rad * 2.0f, isSel ? 2.4f : 2.0f);
-                    g.setColour (juce::Colour (0xff0a1218));
+                    g.setColour (col::panelBot);
                     g.setFont (font (11.0f, true));
                     g.drawText (n.name, juce::Rectangle<float> (rad * 2.0f, rad * 2.0f).withCentre (p), juce::Justification::centred);
                 }
