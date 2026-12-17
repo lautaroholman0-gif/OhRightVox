@@ -252,7 +252,7 @@ inline Result run(const std::vector<float>& cap, double sr, float currentInGain,
     const float tgtLA = intensity == 0 ? 1.5f : (intensity == 1 ? 2.5f : 3.5f);
     setP(p, "c76On", 1.0f); setP(p, "laOn", 1.0f);
     {
-        float lo = 5.0f, hi = 95.0f;
+        float lo = 0.0f, hi = 95.0f;   // FET-76 v0.8: escala real del equipo (con voces fuertes alcanza con poco INPUT)
         setP(p, "laOn", 0.0f);
         for (int it = 0; it < 6; ++it)
         {

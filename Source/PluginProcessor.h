@@ -329,61 +329,88 @@ namespace orvdsp
         void reset() { xp = Fp = 0.0f; }
     };
 
-    // ---- compresor FET (v0.6): realimentación como el equipo, detector con carga/descarga real ----
-    // INPUT es ganancia contra un umbral fijo: subir INPUT comprime más y levanta el nivel. OUTPUT es la salida.
-    // Color: el FET agrega 2da armónica que crece con la compresión; la etapa de salida clase A redondea los picos.
+    // ---- compresor FET (v0.8): medido contra un 1176 Rev A (10 tomas: input, ratio, ataque, release) ----
+    // INPUT = ganancia real (como el equipo: subirlo levanta el nivel y comprime más; empieza a comprimir
+    // siempre en el mismo punto interno). Detector en dB con ataque de 0.3–3 ms, una segunda etapa lenta
+    // (~0.5 s) que sigue apretando, y release gradual de 0.12 s (rápido) a ~1.6 s (lento).
+    // El "gruñido" con release rápido sale solo: el detector se mueve dentro de cada ciclo de la onda.
+    // Color: FET (2da armónica) + transformador de salida (satura más en graves, +0.6 dB a 30 Hz).
     struct Fet76
     {
-        struct Params { float inG = 1.0f, thr = -14.0f, k = 3.0f, knee = 6.0f, aA = 0.5f, aR = 0.001f, aR2 = 0.0001f, outG = 1.0f, h2 = 0.02f, dcA = 0.001f; bool all = false; };
+        struct Params { float inG = 1.0f, thr = -26.2f, slope = 0.81f, knee = 6.0f, aA = 0.5f, aR = 0.001f, aSlow = 0.0001f,
+                        slowFrac = 0.15f, outG = 1.0f, asym = 0.82f, h2 = 0.006f, tr = 0.02f, lfA = 0.001f, bumpA = 0.0f, bumpG = 0.0f, rip = 0.0f, aBoost = 0.15f; bool all = false; };
         static Params make (float inKnob, int ratioIdx, float atkMs, float relMs, float outDb, float sr)
         {
-            static const float ratios[5] = { 4.0f, 8.0f, 12.0f, 20.0f, 20.0f };
-            static const float thrOfs[5] = { 0.0f, 1.5f, 3.0f, 4.5f, -4.0f };   // el umbral sube con el ratio, como el original
+            static const float thrs[5]   = { -14.0f, -11.0f, -10.0f, -8.0f, -9.3f };   // umbral interno (mismo nivel de salida que antes)
+            static const float slopes[5] = { 0.845f, 0.925f, 0.955f, 0.98f, 0.99f };
             Params p;
             const int ri = juce::jlimit (0, 4, ratioIdx);
             p.all = ri == 4;
-            p.inG = juce::Decibels::decibelsToGain ((inKnob - 40.0f) * 0.45f);
-            p.thr = -14.0f + thrOfs[ri];
-            p.k = ratios[ri] - 1.0f;                                   // realimentación: ratio = 1 + k
-            p.knee = p.all ? 3.0f : (ri == 0 ? 8.0f : ri == 1 ? 6.0f : 4.5f);
-            const float tA = juce::jmax (0.02f, atkMs) * 0.001f * sr * 3.0f * (p.all ? 0.6f : 1.0f);
-            p.aA = juce::jmin (1.0f - std::exp (-1.0f / tA), 1.4f / (1.0f + p.k * (p.all ? 1.4f : 1.0f)));   // estable con ratios altos
-            const float tR = juce::jmax (20.0f, relMs) * 0.001f * sr * 0.7f;
-            p.aR = 1.0f - std::exp (-1.0f / tR);
-            p.aR2 = 1.0f - std::exp (-1.0f / (tR * 4.0f));
+            p.inG = juce::Decibels::decibelsToGain (-2.0f + 0.48f * inKnob);       // 0..100 = -48..0 dB del INPUT del equipo
+            p.thr = thrs[ri];
+            p.slope = slopes[ri];
+            p.knee = (ri == 0 ? 6.0f : 4.5f);
+            // ataque: 0.02 ms (perilla 7) .. 0.8 ms (perilla 1) → constante real del detector en dB
+            const float a = juce::jlimit (0.02f, 0.8f, atkMs);
+            const float tA = 0.25f * std::pow (a / 0.02f, 0.62f) * 0.001f;
+            p.aA = 1.0f - std::exp (-1.0f / (juce::jmax (1.0e-5f, tA) * sr));
+            // release: 50 ms (7) .. 1100 ms (1) → constante real (curva log medida: 0.12 / 0.44 / 1.6 s)
+            const float r = juce::jlimit (50.0f, 1100.0f, relMs);
+            const float lr = std::log (r / 50.0f) / std::log (22.0f);           // 0..1
+            const float tR = 0.12f * std::exp (4.56f * lr + -1.97f * lr * lr);
+            p.rip = 0.1103f * juce::jlimit (0.0f, 1.0f, 0.12f / tR);
+            p.aR = 1.0f - std::exp (-1.0f / (tR * sr));
+            p.aSlow = 1.0f - std::exp (-1.0f / (0.45f * sr));
+            p.slowFrac = 0.16f;
             p.outG = juce::Decibels::decibelsToGain (outDb);
-            p.h2 = p.all ? 0.048f : 0.022f;
-            p.dcA = 1.0f - std::exp (-6.2831853f * 6.0f / sr);
+            p.asym = 0.1872f;
+            p.h2 = (p.all ? 2.5f : 1.0f) * 0.00602f;
+            p.tr = 0.00261f;
+            p.lfA = 1.0f - std::exp (-6.2831853f * 90.0f / sr);
+            p.bumpA = 1.0f - std::exp (-6.2831853f * 22.0f / sr);
+            p.aBoost = 0.15f;
+            p.bumpG = 0.3124f;
             return p;
         }
         float st = 0.0f, stF = 0.0f, stS = 0.0f;      // st = reducción actual (dB) para el medidor
-        float env = 0.0f, envS = 0.0f, g = 1.0f, dc[2] {};
+        float grF = 0.0f, grS = 0.0f, lp[2] {}, bp[2] {}, dc[2] {};
         Os2 os[2];
         float dry[2][32] {}; int dp = 0;
-        void reset() { st = stF = stS = env = envS = 0.0f; g = 1.0f; dc[0] = dc[1] = 0.0f; for (auto& o : os) o = {}; for (auto& d : dry) for (auto& v : d) v = 0.0f; dp = 0; }
-        // procesa una muestra estéreo; mix < 1 mezcla con la señal sin comprimir (alineada en tiempo)
+        void reset() { st = stF = stS = grF = grS = 0.0f; for (int c = 0; c < 2; ++c) lp[c] = bp[c] = dc[c] = 0.0f; for (auto& o : os) o = {}; for (auto& d : dry) for (auto& v : d) v = 0.0f; dp = 0; }
         void process (float* s, int numCh, const Params& p, float mix = 1.0f)
         {
             float y[2] = { 0.0f, 0.0f }, rect = 0.0f;
-            for (int c = 0; c < numCh; ++c) { y[c] = s[c] * p.inG * g; rect = juce::jmax (rect, std::abs (y[c])); }
-            // el detector escucha la SALIDA (realimentación): carga rápido y descarga en dos etapas
-            env  += (rect > env  ? p.aA : p.aR) * (rect - env);
-            envS += (rect > envS ? p.aA * 0.5f : p.aR2) * (rect - envS);
-            const float e = juce::jmax (env, 0.5f * (env + envS));
-            const float over = juce::Decibels::gainToDecibels (e, -100.0f) - p.thr;
+            for (int c = 0; c < numCh; ++c)
+            {
+                y[c] = s[c] * p.inG;
+                bp[c] += p.bumpA * (y[c] - bp[c]);            // transformador de entrada: +0.6 dB alrededor de 30 Hz
+                y[c] += p.bumpG * bp[c];
+                rect = juce::jmax (rect, juce::jmax (y[c], -p.asym * y[c]));
+            }
+            // computadora de ganancia: nivel instantáneo contra umbral fijo, rodilla suave
+            const float over = juce::Decibels::gainToDecibels (rect, -120.0f) - p.thr;
             float t = 0.0f;
             if (2.0f * over > p.knee) t = over;
             else if (2.0f * over > -p.knee) { const float q = over + p.knee * 0.5f; t = q * q / (2.0f * p.knee); }
-            float gr = p.k * t;
-            if (p.all && over > 3.0f) gr += 0.25f * (over - 3.0f) * (over - 3.0f) / 6.0f;   // "todos los botones": se pasa de largo
-            st = stF = stS = juce::jlimit (0.0f, 40.0f, gr);
-            g = juce::Decibels::decibelsToGain (-st);
-            const float c2 = p.h2 * (0.25f + juce::jlimit (0.0f, 1.5f, st / 12.0f));
+            float target = p.slope * t;
+            if (p.all && over > 3.0f) target += 0.12f * (over - 3.0f) * (over - 3.0f) / 6.0f;   // todos los botones: se pasa de largo
+            const float tF = target * (1.0f - p.slowFrac), tS = target * p.slowFrac;
+            if (tF > grF) grF += juce::jmin (1.0f, p.aA * (1.0f + p.aBoost * (tF - grF))) * (tF - grF);   // cuanto más se pasa, más rápido agarra
+            else grF += p.aR * (tF - grF);
+            grS += (tS > grS ? p.aSlow : juce::jmin (p.aR, p.aSlow)) * (tS - grS);
+            st = stF = stS = juce::jlimit (0.0f, 40.0f, grF + grS);
+            // dentro de cada ciclo el FET se suelta un poco entre picos: eso es el "gruñido" con release rápido
+            const float g = juce::Decibels::decibelsToGain (-juce::jmax (0.0f, st + p.rip * juce::jmin (0.0f, tF - grF) * 0.1f));
+            const float c2 = p.h2 * (0.4f + juce::jlimit (0.0f, 1.5f, st / 12.0f));
             for (int c = 0; c < numCh; ++c)
             {
                 float xd;
-                float v = os[c].process (y[c], [c2] (float u) { const float w = u + c2 * u * u; return 1.25f * std::tanh ((w - 0.05f) * 0.8f) + 0.04996f; }, xd);
-                dc[c] += p.dcA * (v - dc[c]);
+                const float u0 = y[c] * g;
+                lp[c] += p.lfA * (u0 - lp[c]);                 // la parte grave satura más en el transformador
+                const float trv = p.tr, lo = lp[c];
+                float v = os[c].process (u0, [c2] (float u) { return u + c2 * u * u; }, xd);
+                v += -trv * lo * lo * lo * 4.0f;
+                dc[c] += 0.00078f * (v - dc[c]);
                 const float wet = (v - dc[c]) * p.outG;
                 dry[c][dp] = s[c];
                 const float d = dry[c][(dp + 32 - Os2::delay) % 32];
@@ -392,7 +419,6 @@ namespace orvdsp
             dp = (dp + 1) % 32;
         }
     };
-
     // ---- compresor óptico (v0.6): celda T4 de verdad — panel EL + fotorresistencia, realimentación,
     // ataque ~10 ms, release en dos etapas (≈60 ms la primera mitad, 0.5 a 5 s el resto según cuánto comprimió),
     // y la etapa de válvulas + transformador que le da el color (2da armónica suave).

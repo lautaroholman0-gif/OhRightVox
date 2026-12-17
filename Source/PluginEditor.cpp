@@ -62,8 +62,11 @@ namespace
         const auto l = id.toLowerCase();
         if (l.endsWith ("freq") || l.endsWith ("hff") || l.endsWith ("hmff") || l.endsWith ("lmff") || l.endsWith ("lff") || l == "delaylow" || l == "delayhigh" || l == "reverblow" || l == "reverbhigh")
             return v >= 1000.0f ? juce::String (v / 1000.0f, 1) + " kHz" : juce::String (juce::roundToInt (v)) + " Hz";
-        if (l == "c76atk") return num (v * 1000.0f) + juce::String (juce::CharPointer_UTF8 (" \xc2\xb5s"));
-        if (l == "c76rel" || l == "delaytime" || l == "reverbpre" || l == "gaterel" || l == "gateatk") return num (v) + " ms";
+        // FET-76: los números del equipo (perilla 1..7) y el valor real
+        if (l == "c76in" || l == "nyin") return juce::String (-48.0f + 0.48f * v, 1) + " dB";
+        if (l == "c76atk" || l == "nyatk") return juce::String (1.0f + 6.0f * std::log (v / 0.8f) / std::log (0.025f), 1) + juce::String (juce::CharPointer_UTF8 ("  \xc2\xb7  ")) + num (v * 1000.0f) + juce::String (juce::CharPointer_UTF8 (" \xc2\xb5s"));
+        if (l == "c76rel" || l == "nyrel") return juce::String (1.0f + 6.0f * std::log (v / 1100.0f) / std::log (50.0f / 1100.0f), 1) + juce::String (juce::CharPointer_UTF8 ("  \xc2\xb7  ")) + num (v) + " ms";
+        if (l == "delaytime" || l == "reverbpre" || l == "gaterel" || l == "gateatk") return num (v) + " ms";
         if (l == "busrel") return num (v) + " s";
         if (l == "sfxpitchsemi") { const int st = juce::roundToInt (v); return st == -12 ? juce::String ("-1 OCT") : st == 12 ? juce::String ("+1 OCT") : (st > 0 ? "+" : "") + juce::String (st) + " st"; }
         if (l == "stackdetune") return num (v) + " ct";
@@ -89,6 +92,7 @@ pui::PKnob& ModulePage::knob (const char* id, const juce::String& label, juce::S
     k->setBounds (x, y, w, h);
     addAndMakeVisible (*k);
     sas.push_back (std::make_unique<SA> (proc.parameters, id, *k));
+    if (auto* prm = proc.parameters.getParameter (id)) k->setDefaultFrom (*prm);
     if (auto* prm = proc.parameters.getParameter (id))
         k->valueText = [prm, sid = juce::String (id)] (double) { return valueTextFor (prm, sid); };
     if (juce::String (id) == "reverbDecay")   // el decay se muestra en segundos reales (depende del tipo)
@@ -450,6 +454,7 @@ void ModulePage::selectEqNode (int i)
         k->setBounds (x, 380, 140, 150);
         addAndMakeVisible (*k);
         eqSas.push_back (std::make_unique<SA> (proc.parameters, id, *k));
+        if (auto* prm = proc.parameters.getParameter (id)) k->setDefaultFrom (*prm);
         if (auto* prm = proc.parameters.getParameter (id)) k->valueText = [prm, sid = juce::String (id)] (double) { return valueTextFor (prm, sid); };
         eqComps.push_back (std::move (k));
     };

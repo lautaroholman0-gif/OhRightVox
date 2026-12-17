@@ -53,6 +53,17 @@ namespace pui
             setMouseDragSensitivity (220);
         }
 
+        // doble clic = valor por defecto · Shift/Cmd al arrastrar = ajuste fino · la ruedita también mueve
+        void setDefaultFrom (juce::RangedAudioParameter& prm) { setDoubleClickReturnValue (true, prm.convertFrom0to1 (prm.getDefaultValue())); }
+        void mouseDown (const juce::MouseEvent& e) override
+        {
+            fine = e.mods.isShiftDown() || e.mods.isCommandDown();
+            setMouseDragSensitivity (fine ? 1400 : 220);
+            juce::Slider::mouseDown (e);
+        }
+        void mouseUp (const juce::MouseEvent& e) override { juce::Slider::mouseUp (e); fine = false; setMouseDragSensitivity (220); }
+        bool fine = false;
+
         bool stepped = false;        // por pasos: resalta el número elegido
         float radiusScale = 1.0f;
         std::function<juce::String (double)> valueText;
