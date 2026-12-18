@@ -68,6 +68,8 @@ namespace
         if (l == "c76rel" || l == "nyrel") return juce::String (1.0f + 6.0f * std::log (v / 1100.0f) / std::log (50.0f / 1100.0f), 1) + juce::String (juce::CharPointer_UTF8 ("  \xc2\xb7  ")) + num (v) + " ms";
         // OPTO-2A: GAIN como el equipo (número de la perilla y la ganancia real)
         if (l == "lagain") { const float d = 7.94f + 0.4515f * (v - 30.0f); return juce::String (v, 1) + juce::String (juce::CharPointer_UTF8 ("  \xc2\xb7  ")) + (d >= 0.0f ? "+" : "") + juce::String (d, 1) + " dB"; }
+        if (l == "deessthr") return juce::String (v, 1) + " dB";
+        if (l == "deessrange") return "-" + juce::String (v, 1) + " dB";
         if (l == "delaytime" || l == "reverbpre" || l == "gaterel" || l == "gateatk") return num (v) + " ms";
         if (l == "busrel") return num (v) + " s";
         if (l == "sfxpitchsemi") { const int st = juce::roundToInt (v); return st == -12 ? juce::String ("-1 OCT") : st == 12 ? juce::String ("+1 OCT") : (st > 0 ? "+" : "") + juce::String (st) + " st"; }
@@ -226,7 +228,7 @@ void ModulePage::build (int id)
 
         case P::M_DEESS:
         {
-            title = "DE-ESSER"; sub = juce::String (juce::CharPointer_UTF8 ("SPLIT BAND · VOZ"));
+            title = "DE-ESSER"; sub = juce::String (juce::CharPointer_UTF8 ("DETECCIÓN DE SIBILANCIA · VOZ"));
             {   // luces tipo SSL: cada LED es un escalón de reducción
                 auto led = std::make_unique<pui::LedGr>();
                 led->title = juce::String (juce::CharPointer_UTF8 ("REDUCCIÓN DE ESES  dB"));
@@ -237,19 +239,20 @@ void ModulePage::build (int id)
                 extraMeters = [lp, src = takeGr (proc.grDeess)] { lp->setDb (src()); };
                 comps.push_back (std::move (led));
             }
-            knob ("deessAmount", "THRESHOLD", pct, 60, 280, 200, 220);
-            knob ("deessFreq", "FREQ", { "2k", "", "", "", "12k" }, 270, 290, 170, 190);
+            knob ("deessThr", "THRESHOLD", { "-48", "", "", "", "0" }, 60, 280, 200, 220);
+            knob ("deessDet", "DETECTION", pct, 270, 290, 170, 190);
             knob ("deessRange", "RANGE", { "2", "", "", "", "24" }, 450, 290, 170, 190);
+            knob ("deessMode", "MODE", { "WIDE", "", "", "", "SPLIT" }, 640, 290, 170, 190);
             knob ("deessBoxy", "CAJA", pct, 630, 60, 120, 150);
             knob ("deessHarsh", "FILO", pct, 760, 60, 120, 150);
-            choice ("deessWide", { "SPLIT", "WIDE" }, 640, 320, 200, 28);
             {
                 auto b = std::make_unique<pui::PButton> ("ESCUCHAR ESES");
-                b->setBounds (640, 370, 200, 28);
+                b->setBounds (650, 228, 250, 28);
                 b->setToggleState (proc.deessListen.load(), juce::dontSendNotification);
                 b->onClick = [this, bp = b.get()] { proc.deessListen = bp->getToggleState(); };
                 addAndMakeVisible (*b); comps.push_back (std::move (b));
             }
+            note = juce::String (juce::CharPointer_UTF8 ("solo actúa en las eses, no en vocales brillantes · DETECTION: desde dónde escucha eses · MODE: WIDE parejo, SPLIT más arriba"));
             break;
         }
 

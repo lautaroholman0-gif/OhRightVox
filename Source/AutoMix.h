@@ -245,7 +245,12 @@ inline Result run(const std::vector<float>& cap, double sr, float currentInGain,
     {
         const float k = intensity == 0 ? 0.8f : (intensity == 1 ? 1.0f : 1.25f);
         const float amount = juce::jlimit(5.0f, 60.0f, (14.6f + (res.before.sibTop - 5.0f) * 4.0f) * k);
-        setP(p, "deessOn", 1.0f); setP(p, "deessAmount", amount); setP(p, "deessFreq", juce::jlimit(5000.0f, 8500.0f, res.before.sibFreq));
+        const float fq = juce::jlimit(5000.0f, 8500.0f, res.before.sibFreq);
+        setP(p, "deessOn", 1.0f); setP(p, "deessAmount", amount); setP(p, "deessFreq", fq);
+        // v0.9.2: de-esser estilo Sibilance (mismo criterio que la conversión de sesiones viejas)
+        setP(p, "deessThr", juce::jlimit(-48.0f, 0.0f, 84.744f - 0.20972f * amount - 13.5075f * std::log(fq)));
+        setP(p, "deessDet", juce::jlimit(0.0f, 100.0f, 100.0f - 50.0f * std::log(0.74f * fq / 2488.35f) / std::log(4801.32f / 2488.35f)));
+        setP(p, "deessMode", 50.0f);
     }
     // 4) compresores: llevar la reducción media a la meta (bisección sobre la entrada)
     const float tgt76 = intensity == 0 ? 2.0f : (intensity == 1 ? 3.0f : 4.5f);
@@ -309,7 +314,7 @@ inline Result run(const std::vector<float>& cap, double sr, float currentInGain,
     res.rows.push_back({ U("EQ · presencia"), sgn(g("eqX1Gain")) + " dB @ 3.3 kHz" });
     res.rows.push_back({ U("EQ · zona áspera"), sgn(g("eqX2Gain")) + " dB @ 5.4 kHz" });
     res.rows.push_back({ U("EQ · aire"), sgn(gHi) + " dB shelf" });
-    res.rows.push_back({ "DE-ESSER", juce::String(juce::roundToInt(g("deessAmount"))) + U(" %  ·  ") + juce::String(g("deessFreq") / 1000.0f, 1) + " kHz" });
+    res.rows.push_back({ "DE-ESSER", juce::String(g("deessThr"), 1) + U(" dB  ·  DETECTION ") + juce::String(juce::roundToInt(g("deessDet"))) });
     res.rows.push_back({ "FET-76", U("reducción ~") + juce::String(res.gr76, 1) + " dB" });
     res.rows.push_back({ "OPTO-2A", U("reducción ~") + juce::String(res.grLA, 1) + " dB" });
     res.rows.push_back({ "DELAY / REVERB", U("400 Hz – 9 kHz · duck 35 %") });

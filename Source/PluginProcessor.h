@@ -419,6 +419,76 @@ namespace orvdsp
             dp = (dp + 1) % 32;
         }
     };
+    // ---- de-esser (v0.9.2): medido contra Sibilance (Waves) con ráfagas de ruido por banda, una "aaa-sss-aaa"
+    // sintética, tonos y 4 voces reales en 8 ajustes. Error: < 0.3 dB en ráfagas, 0.1-0.6 dB cuadro a cuadro en voz.
+    //  - DETECTION elige desde dónde escucha eses (≈ 2.5 kHz en 100, ≈ 4.8 kHz en 50, nada en 0)
+    //  - solo actúa cuando la zona alta domina sobre el cuerpo de la voz (una vocal brillante no se toca)
+    //  - THRESHOLD absoluto en dB, RANGE = reducción máxima, curva muy suave (como el original)
+    //  - MODE: 0 = WIDE (más parejo y más fuerte), 100 = SPLIT (más suave, más arriba)
+    //  - la reducción es un shelf dinámico (x - parte alta * reducción): sin cambios de fase cuando no actúa
+    struct Sib
+    {
+        struct BQ { float b0 = 1, b1 = 0, b2 = 0, a1 = 0, a2 = 0, z1[2] {}, z2[2] {};
+            float p (float x, int c) { const float y = b0 * x + z1[c]; z1[c] = b1 * x - a1 * y + z2[c]; z2[c] = b2 * x - a2 * y; return y; }
+            void reset() { for (int c = 0; c < 2; ++c) z1[c] = z2[c] = 0.0f; }
+            void set (bool hp, double f, double q, double sr)
+            { const double w = 6.283185307 * juce::jmin (f, 0.45 * sr) / sr, cw = std::cos (w), al = std::sin (w) / (2.0 * q), a0 = 1.0 + al;
+              b0 = (float) ((hp ? (1 + cw) : (1 - cw)) / 2 / a0); b1 = (float) ((hp ? -(1 + cw) : (1 - cw)) / a0); b2 = b0;
+              a1 = (float) (-2 * cw / a0); a2 = (float) ((1 - al) / a0); } };
+        BQ sh[2], ll[2], xl, tl;
+        float env = 0.0f, lenv = 0.0f, gr = 0.0f, thr = -24.0f, R = 12.0f, m = 1.0f, tilt = 0.1f, detOff = 0.0f, aE = 0.01f, aA = 0.1f, aR = 0.001f;
+        bool active = true;
+        void reset() { env = lenv = gr = 0.0f; for (auto* b : { &sh[0], &sh[1], &ll[0], &ll[1], &xl, &tl }) b->reset(); }
+        void setup (float thrDb, float range, float det, float mode, double sr)
+        {
+            thr = thrDb; R = juce::jmax (0.1f, range);
+            det = juce::jlimit (0.0f, 100.0f, det); mode = juce::jlimit (0.0f, 100.0f, mode);
+            active = det > 0.5f;
+            const double fd = juce::jmin (20000.0, 2488.35 * std::pow (4801.32 / 2488.35, (100.0 - det) / 50.0));
+            detOff = det < 50.0f ? (50.0f - det) / 50.0f * 52.0f : 0.0f;
+            sh[0].set (true, fd, 0.5412, sr); sh[1].set (true, fd, 1.3066, sr);
+            ll[0].set (false, 2217.5, 0.5412, sr); ll[1].set (false, 2217.5, 1.3066, sr);
+            xl.set (false, fd * 0.2205, 0.7071, sr); tl.set (false, 10000.0, 0.7071, sr);
+            m = mode <= 50.0f ? 1.5329f + (1.0f - 1.5329f) * (mode / 50.0f) : 1.0f + (0.5073f - 1.0f) * ((mode - 50.0f) / 50.0f);
+            tilt = mode <= 50.0f ? 0.1095f * (mode / 50.0f) : 0.1095f + (0.2767f - 0.1095f) * ((mode - 50.0f) / 50.0f);
+            auto co = [sr] (double ms) { return (float) (1.0 - std::exp (-1.0 / (ms * 1.0e-3 * sr))); };
+            aE = co (1.561); aA = co (0.324); aR = co (12.923);
+        }
+        // procesa una muestra (todas las voces del estéreo juntas); deja en removed[] lo que se sacó (para ESCUCHAR)
+        void process (float* s, int numCh, float* removed)
+        {
+            float hp2 = 0.0f, lp2 = 0.0f, h1[2] {}, h2[2] {};
+            for (int c = 0; c < numCh; ++c)
+            {
+                const float a = sh[1].p (sh[0].p (s[c], c), c);  hp2 = juce::jmax (hp2, a * a);
+                const float l = ll[1].p (ll[0].p (s[c], c), c);  lp2 = juce::jmax (lp2, l * l);
+                h1[c] = s[c] - xl.p (s[c], c);
+                h2[c] = s[c] - tl.p (s[c], c);
+            }
+            env += aE * (hp2 - env); lenv += aE * (lp2 - lenv);
+            float tgt = 0.0f;
+            if (active)
+            {
+                const float rr = 10.0f * std::log10 ((env + 1.0e-20f) / (lenv + 1.0e-20f));
+                const float wsib = 1.0f / (1.0f + std::exp (-(rr - 4.2f) / 1.2f));      // ¿es una ese? (la zona alta manda)
+                const float e = 10.0f * std::log10 (env + 1.0e-20f) - thr - detOff;
+                const float sp = 5.835f * std::log1p (std::exp (juce::jmin (60.0f, (e - 6.84f) / 5.835f)));
+                const float u = 32.2966f * sp / R;
+                tgt = wsib * R * u / std::pow (1.0f + std::pow (u, 0.3888f), 1.0f / 0.3888f);
+            }
+            gr += (tgt > gr ? aA : aR) * (tgt - gr);
+            const float g1 = juce::Decibels::decibelsToGain (-gr * m * (1.0f - tilt));
+            const float g2 = juce::Decibels::decibelsToGain (-gr * m * (1.0f + tilt));
+            for (int c = 0; c < numCh; ++c)
+            {
+                const float out = s[c] - (1.0f - g1) * h1[c] - (g1 - g2) * h2[c];
+                if (removed != nullptr) removed[c] = s[c] - out;
+                s[c] = out;
+            }
+        }
+        float grDb() const { return gr * m; }
+    };
+
     // ---- compresor óptico (v0.9.1): medido contra un LA-2A Silver (UADx) con escalones de nivel, ráfagas de
     // ataque/liberación, barridos, distorsión y voz. Error medio: curva estática 0.5 dB, envolventes 0.9 dB,
     // voz 0.5 dB. PEAK REDUCTION y GAIN usan la escala del equipo (GAIN 30 ≈ +8 dB, cada paso ≈ 0.45 dB).
@@ -789,6 +859,8 @@ private:
     Filter soloF[2];
     float soloCache[3] = { -2.0f, 0.0f, 0.0f };
     Filter deessBand[2];
+    orvdsp::Sib sib;
+    float sibCache[5] = { -1.0e9f, 0, 0, 0, 0 };
     Filter boxyBand[2], harshBand[2];      // de-esser: CAJA y FILO
     float dynEnv[3] = {}, dynState[2] = {};
     float deessCache = -1.0f, deessEnv = 0.0f, deessState = 0.0f;
