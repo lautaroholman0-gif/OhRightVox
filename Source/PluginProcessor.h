@@ -419,56 +419,75 @@ namespace orvdsp
             dp = (dp + 1) % 32;
         }
     };
-    // ---- compresor óptico (v0.6): celda T4 de verdad — panel EL + fotorresistencia, realimentación,
-    // ataque ~10 ms, release en dos etapas (≈60 ms la primera mitad, 0.5 a 5 s el resto según cuánto comprimió),
-    // y la etapa de válvulas + transformador que le da el color (2da armónica suave).
+    // ---- compresor óptico (v0.9.1): medido contra un LA-2A Silver (UADx) con escalones de nivel, ráfagas de
+    // ataque/liberación, barridos, distorsión y voz. Error medio: curva estática 0.5 dB, envolventes 0.9 dB,
+    // voz 0.5 dB. PEAK REDUCTION y GAIN usan la escala del equipo (GAIN 30 ≈ +8 dB, cada paso ≈ 0.45 dB).
+    //  - la celda (panel EL + fotorresistencia) mira la SALIDA del atenuador (realimentación), con una ley de
+    //    conductancia muy empinada que se ablanda cuando comprime mucho: ≈ 4:1 en COMPRESS
+    //  - LIMIT suma un poco de la entrada a la cadena lateral: queda plano y hasta baja con señales muy fuertes
+    //  - la cadena lateral escucha menos los agudos (como el equipo: los agudos se comprimen un poco menos)
+    //  - dos celdas: una rápida (~16 ms) y una lenta que tarda en entrar (~190 ms) y suelta en ~0.1 s
+    //  - 2da armónica de la válvula de entrada (≈ -52 dB a -12 dBFS) y salida casi limpia
     struct Opto
     {
-        struct Params { float scG = 1.0f, gamma = 2.0f, makeup = 1.0f, aE = 0.01f, aAt = 0.001f, aRf = 0.0001f, hpA = 0.3f, dcA = 0.001f, memUp = 0.0f, memDn = 0.0f, sr = 48000.0f; };
+        struct Params { float S = 1.0f, lam = 0.0f, mk = 1.0f, aEu = 0.1f, aEd = 0.01f, aAt = 0.001f, aRf = 0.001f, aAtS = 0.0001f,
+                        sMin = 0.01f, sMax = 0.1f, mU = 0.0f, mD = 0.0f, lpA = 0.1f, scE = 0.0f, nrm = 1.0f, dcA = 0.001f, sr = 48000.0f; };
+        static constexpr float kA = 0.24156f;      // 10^-0.6169
+        static constexpr float kGam = 6.8114f, kB = 0.030115f /* 10^-1.5214 */, kBeta = 0.7312f, kW = 0.521f, kH2 = 0.02f, kMemRef = 0.527f;
         static Params make (float peak, float gainKnob, int mode, float sr)
         {
             Params p; const bool lim = mode == 1;
-            p.scG = juce::Decibels::decibelsToGain (-24.5f + peak * 0.5f + (lim ? 6.0f : 0.0f));
-            p.gamma = lim ? 6.0f : 2.0f;                         // COMPRESS ≈ 3:1 muy suave, LIMIT mucho más firme
-            p.makeup = juce::Decibels::decibelsToGain (gainKnob * 0.2f);
-            p.aE  = 1.0f - std::exp (-1.0f / (0.0015f * sr));
-            p.aAt = 1.0f - std::exp (-1.0f / (0.010f * sr));
-            p.aRf = 1.0f - std::exp (-1.0f / (0.060f * sr));
-            p.hpA = 1.0f - std::exp (-6.2831853f * 2500.0f / sr);
+            const float pr = juce::jlimit (0.0f, 100.0f, peak);
+            p.S = juce::Decibels::decibelsToGain (4.3559f + 0.35682f * pr + 0.0013394f * pr * pr + (lim ? 0.2439f : 0.0f));
+            p.lam = lim ? 0.04683f : 0.0f;
+            p.mk = juce::Decibels::decibelsToGain (7.943f + 0.4515f * (juce::jlimit (0.0f, 100.0f, gainKnob) - 30.0f));
+            auto co = [sr] (float sec) { return 1.0f - std::exp (-1.0f / (sec * sr)); };
+            p.aEu = co (0.0000742f); p.aEd = co (0.0010447f);
+            p.aAt = co (0.023366f);  p.aRf = co (0.016253f);  p.aAtS = p.aAt * 0.1254f;
+            p.sMin = 0.0034056f; p.sMax = 0.10306f;
+            p.mU = co (3.366f); p.mD = co (1229.8f);
+            p.lpA = 1.0f - std::exp (-6.2831853f * juce::jmin (666.77f, 0.45f * sr) / sr); p.scE = 0.46994f;
+            {   // el filtro de la cadena lateral se normaliza a 1 kHz
+                const float wc = 6.2831853f * 1000.0f / sr, q = 1.0f - p.lpA;
+                const float re = 1.0f - q * std::cos (wc), im = q * std::sin (wc), den = re * re + im * im;
+                const float hr = p.lpA * re / den, hi = -p.lpA * im / den;
+                const float r = 1.0f - p.scE * (1.0f - hr), i = p.scE * hi;
+                p.nrm = 1.0f / std::sqrt (r * r + i * i);
+            }
             p.dcA = 1.0f - std::exp (-6.2831853f * 5.0f / sr);
-            p.memUp = 1.0f - std::exp (-1.0f / (3.0f * sr));
-            p.memDn = 1.0f - std::exp (-1.0f / (20.0f * sr));
             p.sr = sr;
             return p;
         }
-        float gr = 0.0f, g = 1.0f, el = 0.0f, cF = 0.0f, cS = 0.0f, mem = 0.0f, hp[2] {}, dc[2] {};
+        float gr = 0.0f, g = 1.0f, el = 0.0f, cF = 0.0f, cS = 0.0f, mem = 0.0f, lp[2] {}, dc[2] {};
         Os2 os[2];
-        void reset() { gr = el = cF = cS = mem = 0.0f; g = 1.0f; for (int c = 0; c < 2; ++c) hp[c] = dc[c] = 0.0f; for (auto& o : os) o = {}; }
+        void reset() { gr = el = cF = cS = mem = 0.0f; g = 1.0f; for (int c = 0; c < 2; ++c) lp[c] = dc[c] = 0.0f; for (auto& o : os) o = {}; }
         void process (float* s, int numCh, const Params& p)
         {
             float a[2] = { 0.0f, 0.0f }, drv = 0.0f;
             for (int c = 0; c < numCh; ++c)
             {
-                a[c] = s[c] * g;                                  // atenuador óptico
-                hp[c] += p.hpA * (a[c] - hp[c]);
-                drv = juce::jmax (drv, std::abs (a[c] + 0.6f * (a[c] - hp[c])));   // la cadena lateral escucha un poco más los medios-agudos
+                const float xs = s[c] + kH2 * s[c] * s[c];        // válvula de entrada
+                a[c] = xs * g;                                    // atenuador óptico
+                lp[c] += p.lpA * (a[c] - lp[c]);
+                drv = juce::jmax (drv, std::abs ((a[c] - p.scE * (a[c] - lp[c])) * p.nrm + p.lam * xs));
             }
-            const float d = drv * p.scG;
-            el += (d > el ? p.aE : p.aE * 0.3f) * (d - el);
-            const float G = juce::jmin (3000.0f, 30.0f * std::pow (el, p.gamma));
-            const float on = juce::jlimit (0.0f, 1.0f, gr / 10.0f);
-            mem += (on > mem ? p.memUp : p.memDn) * (on - mem);
-            const float aRs = 1.0f - std::exp (-1.0f / ((0.5f + 4.5f * mem) * p.sr));
+            const float d = drv * p.S;
+            el += (d > el ? p.aEu : p.aEd) * (d - el);
+            const float v = std::pow (el + 1.0e-9f, kGam);
+            const float G = juce::jmin (1.0e5f, kA * v / std::pow (1.0f + kB * v, kBeta));
+            const float on = juce::jlimit (0.0f, 1.0f, gr / kMemRef);
+            mem += (on > mem ? p.mU : p.mD) * (on - mem);
+            const float aRs = 1.0f / ((p.sMin + (p.sMax - p.sMin) * mem) * p.sr);
             cF += (G > cF ? p.aAt : p.aRf) * (G - cF);
-            cS += (G > cS ? p.aAt * 0.6f : aRs) * (G - cS);
-            g = 1.0f / (1.0f + 0.5f * (cF + cS));
+            cS += (G > cS ? p.aAtS : aRs) * (G - cS);
+            g = 1.0f / (1.0f + kW * cF + (1.0f - kW) * cS);
             gr = -juce::Decibels::gainToDecibels (g, -100.0f);
             for (int c = 0; c < numCh; ++c)
             {
                 float xd;
-                float v = os[c].process (a[c] * p.makeup, [] (float u) { const float w = u + 0.05f * u * u; return std::tanh (w * 0.9f) / 0.9f; }, xd);
-                dc[c] += p.dcA * (v - dc[c]);
-                s[c] = v - dc[c];
+                const float v2 = os[c].process (a[c] * p.mk, [] (float u) { return std::tanh (u * 0.5f) * 2.0f; }, xd);
+                dc[c] += p.dcA * (v2 - dc[c]);
+                s[c] = v2 - dc[c];
             }
         }
     };
@@ -482,36 +501,49 @@ namespace orvdsp
         return C::makeBandPass(sr, juce::jmin(freq, (float) (0.45 * sr)), 1.4f);
     }
 
-    // Ajustes del EQ tipo Pultec: 8 valores ya convertidos a Hz / dB / Q
-    struct PultecSettings { float v[8]; };   // lowF, lowBoostDb, lowAttenDb, hiF, hiBoostDb, hiQ, hiAttF, hiAttenDb
+    // Ajustes del EQ tipo Pultec: las perillas tal cual (0..10) y las frecuencias elegidas.
+    struct PultecSettings { float v[8]; };   // lowF, lowBoost, lowAtten, hiF, hiBoost, bandwidth, hiAttF, hiAtten
+    constexpr int kPultBands = 6;
 
     inline PultecSettings pultecSettings(int lowIdx, float lowBoost, float lowAtten, int hiIdx, float hiBoost,
                                          float bandwidth, int attIdx, float hiAtten)
     {
         PultecSettings s;
         s.v[0] = lowFreqHz(lowIdx);
-        s.v[1] = lowBoost * 1.35f;                    // 0..10 -> 0..+13.5 dB (como el manual del EQP-1A)
-        s.v[2] = -lowAtten * 1.75f;                   // 0..10 -> 0..-17.5 dB
+        s.v[1] = juce::jlimit(0.0f, 10.0f, lowBoost);
+        s.v[2] = juce::jlimit(0.0f, 10.0f, lowAtten);
         s.v[3] = hiBoostHz(hiIdx);
-        s.v[4] = hiBoost * 1.6f;                      // 0..10 -> 0..+16 dB
-        s.v[5] = 3.0f * std::pow(0.35f / 3.0f, juce::jlimit(0.0f, 10.0f, bandwidth) / 10.0f);   // 0 = agudo, 10 = ancho
+        s.v[4] = juce::jlimit(0.0f, 10.0f, hiBoost);
+        s.v[5] = juce::jlimit(0.0f, 10.0f, bandwidth);
         s.v[6] = hiAttenHz(attIdx);
-        s.v[7] = -hiAtten * 1.6f;                     // 0..10 -> 0..-16 dB
+        s.v[7] = juce::jlimit(0.0f, 10.0f, hiAtten);
         return s;
     }
 
-    // 0 = refuerzo de graves, 1 = atenuación de graves, 2 = refuerzo de agudos, 3 = atenuación de agudos
-    inline void pultecCoeffs(double sr, const PultecSettings& s, C::Ptr (&out)[4])
+    // v0.9.1: curvas medidas contra un EQP-1A (UADx) con barridos, una por una (error < 0.1 dB en graves y en la
+    // atenuación de agudos, < 0.5 dB en el refuerzo de agudos). Las curvas del Pultec son muy anchas: los graves
+    // empiezan a subir ya desde ~1 kHz, por eso no alcanza con un shelf común.
+    // 0 = refuerzo de graves, 1 = atenuación de graves, 2 = pozo cuando se usan los dos (el "truco Pultec"),
+    // 3/4 = refuerzo de agudos (campana principal + falda ancha), 5 = atenuación de agudos
+    inline void pultecCoeffs(double sr, const PultecSettings& s, C::Ptr (&out)[kPultBands])
     {
         auto g = [](float db) { return juce::Decibels::decibelsToGain(db); };
         const float nyq = (float) (0.45 * sr);
-        // Los dos circuitos interactúan: cuanto más boost, más arriba y más ancha queda la atenuación.
-        // Resultado (60 Hz, boost 5 + atten 5): ≈ +3 dB debajo de 30 Hz y un pozo de ≈ -2 dB entre 100 y 300 Hz.
-        const float w = juce::jlimit(0.0f, 1.0f, s.v[1] / 4.0f);
-        out[0] = C::makeLowShelf(sr, juce::jmin(s.v[0], nyq), 0.7f, g(s.v[1]));
-        out[1] = C::makeLowShelf(sr, juce::jmin(s.v[0] * (1.0f + w), nyq), 0.55f - 0.25f * w, g(s.v[2] * (1.0f - 0.5f * w)));
-        out[2] = C::makePeakFilter(sr, juce::jmin(s.v[3], nyq), s.v[5], g(s.v[4]));
-        out[3] = C::makeHighShelf(sr, juce::jmin(s.v[6], nyq), 0.6f, g(s.v[7]));
+        auto amt = [](float k) { return std::pow(juce::jmax(0.0f, k) * 0.1f, 0.96f); };   // perilla 0..10 -> 0..1 (casi lineal en dB)
+        auto spread = [](float k) { return std::pow(10.0f / juce::jlimit(1.0f, 10.0f, k), 0.55f); };   // con poca perilla la curva queda más arriba
+        const float fL = s.v[0], kB = s.v[1], kA = s.v[2];
+        const float rB = fL > 80.0f ? 3.38f : 2.40f;
+        out[0] = C::makeLowShelf(sr, juce::jmin(fL * rB * spread(kB), nyq), 0.449f + 0.0077f * (10.0f - juce::jmax(kB, 0.0f)), g(16.52f * amt(kB)));
+        const float w = juce::jlimit(0.0f, 1.0f, kB * 0.1f);                         // cuánto interactúan los dos circuitos
+        out[1] = C::makeLowShelf(sr, juce::jmin(fL * 4.10f * spread(kA), nyq), 0.428f, g(-20.26f * amt(kA) * (1.0f - w)));
+        out[2] = C::makePeakFilter(sr, juce::jmin(fL * 8.04f, nyq), 0.62f, g(-8.13f * amt(kA) * w));
+        // agudos: el ancho (0 = agudo, 10 = ancho) mezcla las dos curvas medidas
+        const float fH = s.v[3], b = s.v[5] * 0.1f, kH = amt(s.v[4]);
+        auto lg = [b](float a0, float a1) { return a0 * std::pow(a1 / a0, b); };
+        auto ln = [b](float a0, float a1) { return a0 + (a1 - a0) * b; };
+        out[3] = C::makePeakFilter(sr, juce::jmin(fH * lg(0.9135f, 0.7793f), nyq), lg(0.942f, 0.579f), g(ln(7.05f, 1.90f) * kH));
+        out[4] = C::makePeakFilter(sr, juce::jmin(fH * 1.40f, nyq), lg(0.196f, 0.134f), g(ln(12.53f, 9.40f) * kH));
+        out[5] = C::makeHighShelf(sr, juce::jmin(s.v[6] * 0.362f, nyq), 0.43f, g(-19.14f * amt(s.v[7])));
     }
 }
 
@@ -762,7 +794,7 @@ private:
     float deessCache = -1.0f, deessEnv = 0.0f, deessState = 0.0f;
 
     // EQ tipo Pultec (al final de la cadena)
-    Filter pLowB[2], pLowA[2], pHiB[2], pHiA[2];
+    Filter pultF[orvdsp::kPultBands][2];
     float pultCache[8] = {};
 
     // noise gate

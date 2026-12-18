@@ -915,7 +915,7 @@ namespace orv
             const auto st = orvdsp::pultecSettings (juce::roundToInt (param ("pultLowFreq")), param ("pultLowBoost"), param ("pultLowAtten"),
                                                     juce::roundToInt (param ("pultHiFreq")), param ("pultHiBoost"), param ("pultHiBw"),
                                                     juce::roundToInt (param ("pultAttFreq")), param ("pultHiAtten"));
-            orvdsp::C::Ptr cf[4];
+            orvdsp::C::Ptr cf[orvdsp::kPultBands];
             orvdsp::pultecCoeffs (sr, st, cf);
 
             juce::Path curve;
@@ -923,8 +923,8 @@ namespace orv
             for (int px = 0; px <= (int) r.getWidth(); px += 2)
             {
                 const float f = 20.0f * std::pow (10.0f, 3.0f * (float) px / r.getWidth());
-                const float mag = cf[0]->getMagnitudeForFrequency (f, sr) * cf[1]->getMagnitudeForFrequency (f, sr)
-                                * cf[2]->getMagnitudeForFrequency (f, sr) * cf[3]->getMagnitudeForFrequency (f, sr);
+                float mag = 1.0f;
+                for (auto& cc : cf) mag *= (float) cc->getMagnitudeForFrequency (f, sr);
                 const float y = yDb (juce::Decibels::gainToDecibels (mag, -60.0f));
                 if (px == 0) curve.startNewSubPath (r.getX(), y); else curve.lineTo (r.getX() + (float) px, y);
             }

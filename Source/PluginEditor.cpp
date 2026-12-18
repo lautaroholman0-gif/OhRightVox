@@ -66,6 +66,8 @@ namespace
         if (l == "c76in" || l == "nyin") return juce::String (-48.0f + 0.48f * v, 1) + " dB";
         if (l == "c76atk" || l == "nyatk") return juce::String (1.0f + 6.0f * std::log (v / 0.8f) / std::log (0.025f), 1) + juce::String (juce::CharPointer_UTF8 ("  \xc2\xb7  ")) + num (v * 1000.0f) + juce::String (juce::CharPointer_UTF8 (" \xc2\xb5s"));
         if (l == "c76rel" || l == "nyrel") return juce::String (1.0f + 6.0f * std::log (v / 1100.0f) / std::log (50.0f / 1100.0f), 1) + juce::String (juce::CharPointer_UTF8 ("  \xc2\xb7  ")) + num (v) + " ms";
+        // OPTO-2A: GAIN como el equipo (número de la perilla y la ganancia real)
+        if (l == "lagain") { const float d = 7.94f + 0.4515f * (v - 30.0f); return juce::String (v, 1) + juce::String (juce::CharPointer_UTF8 ("  \xc2\xb7  ")) + (d >= 0.0f ? "+" : "") + juce::String (d, 1) + " dB"; }
         if (l == "delaytime" || l == "reverbpre" || l == "gaterel" || l == "gateatk") return num (v) + " ms";
         if (l == "busrel") return num (v) + " s";
         if (l == "sfxpitchsemi") { const int st = juce::roundToInt (v); return st == -12 ? juce::String ("-1 OCT") : st == 12 ? juce::String ("+1 OCT") : (st > 0 ? "+" : "") + juce::String (st) + " st"; }
@@ -342,7 +344,7 @@ void ModulePage::build (int id)
             knob ("laGain", "GAIN", s100, 40, 200, 240, 290);
             knob ("laPeak", "PEAK REDUCTION", s100, 620, 200, 240, 290);
             choice ("laMode", { "COMPRESS", "LIMIT" }, 340, 300, 220, 28);
-            note = juce::String (juce::CharPointer_UTF8 ("release en dos etapas: suelta la mitad en ~60 ms y el resto en 1 a 15 s según cuánto venía comprimiendo"));
+            note = juce::String (juce::CharPointer_UTF8 ("medido contra un LA-2A: ~4:1 suave en COMPRESS, plano en LIMIT · suelta en dos etapas, rápido primero y después lento"));
             break;
         }
 
