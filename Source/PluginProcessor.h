@@ -810,6 +810,7 @@ private:
     float busCache[10] = {};
     float busEnv = 0.0f, busGr = 0.0f, busGrS = 0.0f;
     float busLp[2] = {};   // BUS-4K: filtro de la cadena lateral
+    float vxRms = 0.0f, vxGr = 0.0f, vxGrS = 0.0f, vxGateDb = 0.0f, vxLim = 1.0f; int vxGateHold = 0;   // VOX-1
     // VARI-MU
     float vmEnv = 0.0f, vmGr = 0.0f, vmGrSlow = 0.0f, vmGrSlow2 = 0.0f;
     orvdsp::AdaaTanh adaaVm[2];

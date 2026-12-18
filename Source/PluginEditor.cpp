@@ -35,7 +35,7 @@ namespace
     {
         struct M { const char* k; int id; };
         static const M ms[] = { { "eq", OhRightVoxAudioProcessor::M_EQ }, { "ecualizador", OhRightVoxAudioProcessor::M_EQ },
-            { "bus", OhRightVoxAudioProcessor::M_BUS }, { "ssl", OhRightVoxAudioProcessor::M_BUS },
+            { "bus", OhRightVoxAudioProcessor::M_BUS }, { "vox", OhRightVoxAudioProcessor::M_BUS }, { "compresor de voz", OhRightVoxAudioProcessor::M_BUS },
             { "de esser", OhRightVoxAudioProcessor::M_DEESS }, { "deesser", OhRightVoxAudioProcessor::M_DEESS }, { "eses", OhRightVoxAudioProcessor::M_DEESS },
             { "fet", OhRightVoxAudioProcessor::M_FET }, { "1176", OhRightVoxAudioProcessor::M_FET },
             { "tube 1a", OhRightVoxAudioProcessor::M_PULT }, { "pultec", OhRightVoxAudioProcessor::M_PULT },
@@ -69,6 +69,9 @@ namespace
         // OPTO-2A: GAIN como el equipo (número de la perilla y la ganancia real)
         if (l == "lagain") { const float d = 7.94f + 0.4515f * (v - 30.0f); return juce::String (v, 1) + juce::String (juce::CharPointer_UTF8 ("  \xc2\xb7  ")) + (d >= 0.0f ? "+" : "") + juce::String (d, 1) + " dB"; }
         if (l == "deessthr") return juce::String (v, 1) + " dB";
+        if (l == "vxcomp") return v < 0.05 ? juce::String ("OFF") : "-" + juce::String (v, 1) + " dB";
+        if (l == "vxgain") return juce::String (v, 1) + " dB";
+        if (l == "vxgate") return v <= -79.5 ? juce::String ("OFF") : juce::String (v, 1) + " dB";
         if (l == "deessrange") return "-" + juce::String (v, 1) + " dB";
         if (l == "delaytime" || l == "reverbpre" || l == "gaterel" || l == "gateatk") return num (v) + " ms";
         if (l == "busrel") return num (v) + " s";
@@ -208,21 +211,21 @@ void ModulePage::build (int id)
 
         case P::M_BUS:
         {
-            title = "BUS-4K"; sub = juce::String (juce::CharPointer_UTF8 ("COMPRESOR DE BUS"));
-            {
-                auto led = std::make_unique<pui::LedGr>();
-                led->setBounds (60, 75, 780, 110);
-                addAndMakeVisible (*led);
-                auto* lp = led.get();
-                extraMeters = [lp, src = takeGr (proc.grBus)] { lp->setDb (src()); };
-                comps.push_back (std::move (led));
+            title = "VOX-1"; sub = juce::String (juce::CharPointer_UTF8 ("COMPRESOR DE VOZ · UNA PERILLA"));
+            {   // anillo de reducción alrededor de COMPRESS
+                auto ring = std::make_unique<pui::DsRing>();
+                ring->setBounds (280, 125, 340, 340);
+                ring->cx = 170.0f; ring->cy = 170.0f; ring->radius = 130.0f;
+                addAndMakeVisible (*ring);
+                auto* rp = ring.get();
+                extraMeters = [rp, src = takeGr (proc.grBus)] { rp->setDb (src()); };
+                comps.push_back (std::move (ring));
             }
-            knob ("busThr", "THRESHOLD", { "-20", "", "", "", "+10" }, 30, 215, 190, 220);
-            knob ("busRatioSel", "RATIO", { "2", "4", "10" }, 230, 225, 150, 190, true, -200.0f, 220.0f);
-            knob ("busAtkSel", "ATTACK", { ".1", ".3", "1", "3", "10", "30" }, 390, 225, 150, 190, true, -200.0f, 220.0f);
-            knob ("busRelSel", "RELEASE", { ".1", ".3", ".6", "1.2", "A" }, 550, 225, 150, 190, true, -200.0f, 220.0f);
-            knob ("busOut", "MAKE-UP", pm12, 710, 225, 160, 190);
-            note = juce::String (juce::CharPointer_UTF8 ("ataque en ms · release en segundos · A = AUTO (rápido en picos, lento si comprime seguido)"));
+            auto& cmp = knob ("vxComp", "COMPRESS", { "0", "", "", "", "40" }, 322, 173, 256, 278);
+            cmp.radiusScale = 0.92f;
+            knob ("vxGate", "GATE", { "OFF", "", "", "", "0" }, 60, 250, 170, 200);
+            knob ("vxGain", "GAIN", { "-24", "", "", "0", "", "+12" }, 670, 250, 170, 200);
+            note = juce::String (juce::CharPointer_UTF8 ("COMPRESS: girá a la derecha y comprime más; el nivel lo compensa solo · GAIN tiene limitador: nunca pasa de -0.3 dB"));
             break;
         }
 
