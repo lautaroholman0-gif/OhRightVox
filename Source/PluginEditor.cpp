@@ -225,7 +225,7 @@ void ModulePage::build (int id)
             cmp.radiusScale = 0.92f;
             knob ("vxGate", "GATE", { "OFF", "", "", "", "0" }, 60, 250, 170, 200);
             knob ("vxGain", "GAIN", { "-24", "", "", "0", "", "+12" }, 670, 250, 170, 200);
-            note = juce::String (juce::CharPointer_UTF8 ("COMPRESS: girá a la derecha y comprime más; el nivel lo compensa solo · GAIN tiene limitador: nunca pasa de -0.3 dB"));
+            note = juce::String (juce::CharPointer_UTF8 ("COMPRESS: girá a la derecha y comprime más; el nivel lo compensa solo · GAIN tiene limitador: nunca pasa de -0.1 dB"));
             break;
         }
 

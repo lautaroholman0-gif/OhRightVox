@@ -675,7 +675,7 @@ void OhRightVoxAudioProcessor::prepareToPlay(double sampleRate, int samplesPerBl
     }
     for (auto& v : preCache) v = -1.0e9f;
     for (auto& v : busCache) v = -1.0e9f;
-    busEnv = busGr = busGrS = 0.0f; vxRms = vxGr = vxGrS = vxGateDb = 0.0f; vxLim = 1.0f; vxGateHold = 0; busLp[0] = busLp[1] = 0.0f; laSlow = laMem = 0.0f; laHp[0] = laHp[1] = 0.0f; airEnvF = 0.0f; vmEnv = vmGr = vmGrSlow = vmGrSlow2 = 0.0f; airEnvM = airEnvH = 0.0f;
+    busEnv = busGr = busGrS = 0.0f; vxGr = vxGateDb = 0.0f; vxDet = vxWinCur = vxWinPrev = -160.0f; vxMs = 0.0f; vxLim = 1.0f; vxGateHold = vxHold = 0; busLp[0] = busLp[1] = 0.0f; laSlow = laMem = 0.0f; laHp[0] = laHp[1] = 0.0f; airEnvF = 0.0f; vmEnv = vmGr = vmGrSlow = vmGrSlow2 = 0.0f; airEnvM = airEnvH = 0.0f;
     for (int k = 0; k < resoN; ++k) { resoEnv[k] = 0.0f; resoGr[k] = 0.0f; }
     resoRef = 0.0f; resoCache[0] = resoCache[1] = -1.0f;
     {
@@ -1161,14 +1161,17 @@ void OhRightVoxAudioProcessor::processBlock(juce::AudioBuffer<float>& buffer, ju
     // gate suave y GAIN con limitador de pico a -0.3 dBFS
     const bool busOnP = fadeOn(M_BUS, P("busOn") > 0.5f);
     const float vxThr = -P("vxComp"), vxGateThr = P("vxGate"), vxGainG = dbg(P("vxGain"));
-    const float vxRatio = 3.0f, vxKnee = 10.0f;
-    const float vxMakeG = dbg(juce::jmin(24.0f, 0.27f * -vxThr + 0.0067f * vxThr * vxThr));   // compensación automática: cuanto más comprime, más denso y un poco más fuerte
-    const float vxRmsA = 1.0f - std::exp(-1.0f / (0.004f * sr));
-    const float vxAtk = 1.0f - std::exp(-1.0f / (0.006f * sr));
-    const float vxRelF = 1.0f - std::exp(-1.0f / (0.08f * sr)), vxRelS = 1.0f - std::exp(-1.0f / (0.9f * sr)), vxAtkS = 1.0f - std::exp(-1.0f / (0.35f * sr));
+    // curva y tiempos medidos del compresor de voz de referencia (Comp -5/-10/-20/-30): rodilla muy ancha, el ratio crece
+    // con COMPRESS y la compensación es casi igual a lo que bajás, así 0 dBFS sigue saliendo a 0 dBFS
+    const float vxT = juce::jmin(0.0f, vxThr);
+    const float vxRatio = juce::jmax(1.01f, -0.832f + 0.6342f * -vxT), vxKnee = 39.65f, vxThrC = vxT - 0.752f;
+    const float vxMakeDb = 0.9648f * -vxT;
+    const float vxRelD = std::exp(-1.0f / (0.3865f * sr)), vxRelG = std::exp(-1.0f / (0.0572f * sr));
+    const int vxHoldN = (int) (0.01f * sr);
+    const float vxMsA = 1.0f - std::exp(-1.0f / (0.002f * sr));
     const float vxGAtk = 1.0f - std::exp(-1.0f / (0.001f * sr)), vxGRel = 1.0f - std::exp(-1.0f / (0.12f * sr));
     const int vxGHold = (int) (0.05f * sr);
-    const float vxLimRel = 1.0f - std::exp(-1.0f / (0.06f * sr)), vxCeil = dbg(-0.3f);
+    const float vxLimRel = 1.0f - std::exp(-1.0f / (0.06f * sr)), vxCeil = dbg(-0.1f);
     // VARI-MU
     const bool vmOnP = P("vmOn") > 0.5f;
     const float vmInG = dbg((P("vmIn") - 5.0f) * 1.2f);
@@ -1506,34 +1509,40 @@ void OhRightVoxAudioProcessor::processBlock(juce::AudioBuffer<float>& buffer, ju
             {
                 if (! busOnP) break;
                 float pk = 0.0f;
-                for (int c = 0; c < numCh; ++c) pk = juce::jmax(pk, std::abs(s[c]));
-                vxRms += vxRmsA * (pk * pk - vxRms);
-                const float lv = 0.5f * juce::Decibels::gainToDecibels(vxRms, -160.0f) + 3.0f;   // nivel (RMS rápido, ~pico)
+                for (int c = 0; c < numCh; ++c) pk = juce::jmax(pk, s[c] * s[c]);
+                vxMs += vxMsA * (pk - vxMs);
+                const float lv = 10.0f * std::log10(juce::jmax(1.0e-16f, 2.0f * vxMs));   // RMS corto (calibrado como pico de seno)
+                // detector: ataque instantáneo; suelta en ~390 ms (en dB) hacia la envolvente
+                // (máximo de las últimas dos ventanas de 10 ms, así no "baja" entre ciclo y ciclo)
+                vxWinCur = juce::jmax(vxWinCur, lv);
+                if (++vxHold >= vxHoldN) { vxWinPrev = vxWinCur; vxWinCur = -160.0f; vxHold = 0; }
+                const float env = juce::jmax(vxWinPrev, vxWinCur);
+                if (lv >= vxDet) vxDet = lv;
+                else vxDet = env + (vxDet - env) * vxRelD;
                 // gate: expansor suave (1:3, hasta -30 dB) con retención, así no corta colas de palabras
                 float gg = 1.0f;
                 if (vxGateThr > -79.5f)
                 {
                     if (lv > vxGateThr) vxGateHold = vxGHold;
-                    const float under = vxGateHold > 0 ? 0.0f : juce::jmax(0.0f, vxGateThr - lv);
+                    const float under = vxGateHold > 0 ? 0.0f : juce::jmax(0.0f, vxGateThr - juce::jmax(lv, vxDet - 6.0f));
                     if (vxGateHold > 0) --vxGateHold;
                     const float tg = -juce::jmin(30.0f, under * 2.0f);
                     vxGateDb += (tg > vxGateDb ? vxGAtk : vxGRel) * (tg - vxGateDb);
                     gg = juce::Decibels::decibelsToGain(vxGateDb);
                 }
                 else vxGateDb = 0.0f;
-                // compresor 3:1 de rodilla ancha; release automático (rápido tras un pico, lento si viene comprimiendo)
-                float gr = 0.0f;
-                if (vxThr < -0.05f)
+                float gr = 0.0f, gDb = 0.0f;
+                if (vxT < -0.05f)
                 {
-                    const float over = lv - vxThr, sl = 1.0f - 1.0f / vxRatio;
-                    const float tgt = over > vxKnee * 0.5f ? over * sl : (over > -vxKnee * 0.5f ? sl * (over + vxKnee * 0.5f) * (over + vxKnee * 0.5f) / (2.0f * vxKnee) : 0.0f);
-                    vxGr += (tgt > vxGr ? vxAtk : vxRelF) * (tgt - vxGr);
-                    vxGrS += (tgt > vxGrS ? vxAtkS : vxRelS) * (tgt - vxGrS);
-                    gr = juce::jmax(vxGr, vxGrS * 0.85f);
+                    const float over = vxDet - vxThrC, sl = 1.0f - 1.0f / vxRatio;
+                    const float red = over > vxKnee * 0.5f ? over * sl : (over > -vxKnee * 0.5f ? sl * (over + vxKnee * 0.5f) * (over + vxKnee * 0.5f) / (2.0f * vxKnee) : 0.0f);
+                    const float tgt = vxMakeDb - red;
+                    vxGr = tgt < vxGr ? tgt : tgt + (vxGr - tgt) * vxRelG;   // baja al instante, vuelve suave (~57 ms)
+                    gDb = vxGr; gr = juce::jmax(0.0f, vxMakeDb - vxGr);
                 }
-                else vxGr = vxGrS = 0.0f;
-                const float g = juce::Decibels::decibelsToGain(-gr) * vxMakeG * gg * vxGainG;
-                // limitador: nunca pasa de -0.3 dBFS
+                else vxGr = 0.0f;
+                const float g = juce::Decibels::decibelsToGain(gDb) * gg * vxGainG;
+                // limitador: nunca pasa de -0.1 dBFS
                 float opk = 0.0f;
                 for (int c = 0; c < numCh; ++c) { s[c] *= g; opk = juce::jmax(opk, std::abs(s[c])); }
                 const float lt = opk * vxLim > vxCeil ? vxCeil / juce::jmax(1.0e-9f, opk) : 1.0f;
