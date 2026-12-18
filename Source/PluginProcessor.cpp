@@ -663,51 +663,102 @@ bool OhRightVoxAudioProcessor::isBusesLayoutSupported(const BusesLayout& layouts
                          || out == juce::AudioChannelSet::stereo());
 }
 
+static inline bool eqIsDiscrete(int i) { return i == 1 || i == 3 || (i >= 4 && (i - 4) % 5 == 3); }
+static inline bool eqIsLog(int i) { return i == 0 || i == 2 || (i >= 4 && ((i - 4) % 5 == 0 || (i - 4) % 5 == 2)); }
+
 void OhRightVoxAudioProcessor::updateEq(const float (&v)[44])
 {
-    bool changed = false;
+    // objetivo: un punto apagado = ganancia 0 (así prender/apagar también es suave)
+    float t[44];
+    for (int i = 0; i < 44; ++i) t[i] = v[i];
+    for (int b = 0; b < 8; ++b) { const int o = 4 + b * 5; t[o + 1] = v[o + 4] > 0.5f ? v[o + 1] : 0.0f; t[o + 4] = 1.0f; }
+    const bool snap = eqCache[0] < -1.0e8f;   // recién preparado: sin rampa
+    bool changed = snap, structural = snap;
     for (int i = 0; i < 44; ++i)
-        if (std::abs(v[i] - eqCache[i]) > 1.0e-6f) changed = true;
+        if (std::abs(t[i] - eqTgt[i]) > 1.0e-6f) { changed = true; if (eqIsDiscrete(i)) structural = true; }
     if (! changed) return;
-    for (int i = 0; i < 44; ++i) eqCache[i] = v[i];
+    for (int i = 0; i < 44; ++i) eqTgt[i] = t[i];
+    eqCache[0] = 0.0f;
+    if (snap) { for (int i = 0; i < 44; ++i) eqSm[i] = eqTgt[i]; eqMoving = false; applyEqCoeffs(eqSm, true); return; }
+    if (structural)   // cambió un tipo o una pendiente: eso salta, lo demás sigue la rampa
+    {
+        for (int i = 0; i < 44; ++i) if (eqIsDiscrete(i)) eqSm[i] = eqTgt[i];
+        applyEqCoeffs(eqSm, true);
+    }
+    eqMoving = true; eqCountdown = 0;
+}
 
+void OhRightVoxAudioProcessor::stepEqSmooth(int n)
+{
+    // rampa de ~25 ms (frecuencia y Q en escala logarítmica, ganancia en dB): sin clics ni "escalones"
+    const float a = 1.0f - std::exp(-(float) n / (0.025f * (float) currentSampleRate));
+    bool done = true;
+    for (int i = 0; i < 44; ++i)
+    {
+        if (eqIsDiscrete(i)) continue;
+        const float tg = eqTgt[i], sm = eqSm[i];
+        if (eqIsLog(i) && tg > 0.0f && sm > 0.0f)
+        {
+            const float d = std::log(tg / sm);
+            if (std::abs(d) < 2.0e-4f) eqSm[i] = tg; else { eqSm[i] = sm * std::exp(a * d); done = false; }
+        }
+        else
+        {
+            const float d = tg - sm;
+            if (std::abs(d) < 2.0e-3f) eqSm[i] = tg; else { eqSm[i] = sm + a * d; done = false; }
+        }
+    }
+    if (done) eqMoving = false;
+    applyEqCoeffs(eqSm, false);
+}
+
+void OhRightVoxAudioProcessor::applyEqCoeffs(const float* v, bool rebuild)
+{
     using C = juce::dsp::IIR::Coefficients<float>;
     const double sr = currentSampleRate;
-    const float nyq = (float) (0.45 * sr);
-    auto g = [](float db) { return juce::Decibels::decibelsToGain(db); };
+    const double nyq = 0.45 * sr;
+    auto gl = [](float db) { return (double) juce::Decibels::decibelsToGain(db); };
     // cortes: 12 dB/oct (1 etapa), 24 (2 etapas Butterworth) o 48 (4 etapas Butterworth)
     static const float q24[2] = { 0.5412f, 1.3066f };
     static const float q48[4] = { 0.5098f, 0.6013f, 0.8999f, 2.5629f };
     auto cutQ = [&](int slope, int k) { return slope == 0 ? 0.7071f : (slope == 1 ? q24[juce::jmin(k, 1)] : q48[juce::jmin(k, 3)]); };
+    auto put = [rebuild](Filter& f, const orvdsp::Bq5& q)
+    {
+        if (rebuild || f.coefficients->coefficients.size() != 5)
+            *f.coefficients = C((float) q.k[0], (float) q.k[1], (float) q.k[2], 1.0f, (float) q.k[3], (float) q.k[4]);
+        else { float* r = f.coefficients->getRawCoefficients(); for (int i = 0; i < 5; ++i) r[i] = (float) q.k[i]; }
+    };
     const int hs = juce::jlimit(0, 2, juce::roundToInt(v[1]));
     hpfStages = hs == 0 ? 1 : (hs == 1 ? 2 : 4);
-    auto cHpf = C::makeHighPass(sr, juce::jmin(v[0], nyq), cutQ(hs, 0));
-    C::Ptr cHpfX[3];
-    for (int k = 0; k < 3; ++k) cHpfX[k] = C::makeHighPass(sr, juce::jmin(v[0], nyq), hs == 0 ? 0.7071f : cutQ(hs, k + 1));
+    const double hf = juce::jlimit(10.0, nyq, (double) v[0]);
+    const auto cHpf = orvdsp::bqHighPass(sr, hf, cutQ(hs, 0));
+    orvdsp::Bq5 cHpfX[3];
+    for (int k = 0; k < 3; ++k) cHpfX[k] = orvdsp::bqHighPass(sr, hf, hs == 0 ? 0.7071f : cutQ(hs, k + 1));
     const int ls = juce::jlimit(0, 2, juce::roundToInt(v[3]));
     lpfStages = ls == 0 ? 1 : (ls == 1 ? 2 : 4);
-    auto cLpf = C::makeLowPass(sr, juce::jlimit(20.0f, nyq, v[2]), cutQ(ls, 0));
-    C::Ptr cLpfX[3];
-    for (int k = 0; k < 3; ++k) cLpfX[k] = C::makeLowPass(sr, juce::jlimit(20.0f, nyq, v[2]), ls == 0 ? 0.7071f : cutQ(ls, k + 1));
-    C::Ptr cb[8];
+    const double lf = juce::jlimit(20.0, nyq, (double) v[2]);
+    const auto cLpf = orvdsp::bqLowPass(sr, lf, cutQ(ls, 0));
+    orvdsp::Bq5 cLpfX[3];
+    for (int k = 0; k < 3; ++k) cLpfX[k] = orvdsp::bqLowPass(sr, lf, ls == 0 ? 0.7071f : cutQ(ls, k + 1));
+    orvdsp::Bq5 cb[8];
     for (int b = 0; b < 8; ++b)
     {
-        const float* q = v + 4 + b * 5;   // freq, gain, Q, tipo, encendido
-        const bool on = q[4] > 0.5f && std::abs(q[1]) > 1.0e-4f;
-        const float gf = on ? g(q[1]) : 1.0f;
-        const float f = juce::jlimit(20.0f, nyq, q[0]);
+        const float* q = v + 4 + b * 5;   // freq, ganancia (0 si está apagado), Q, tipo
+        if (std::abs(q[1]) < 1.0e-4f) { cb[b] = orvdsp::Bq5 {}; continue; }
+        const double gf = gl(q[1]);
+        const double f = juce::jlimit(20.0, nyq, (double) q[0]);
         const int type = juce::jlimit(0, 2, juce::roundToInt(q[3]));
-        if (type == 1)      cb[b] = C::makeLowShelf(sr, f, juce::jlimit(0.3f, 4.0f, q[2]), gf);
-        else if (type == 2) cb[b] = C::makeHighShelf(sr, f, juce::jlimit(0.3f, 4.0f, q[2]), gf);
-        else                cb[b] = orvdsp::peakMatched(sr, f, q[2], gf);
+        if (type == 1)      cb[b] = orvdsp::bqShelf(sr, f, juce::jlimit(0.3, 4.0, (double) q[2]), gf, false);
+        else if (type == 2) cb[b] = orvdsp::bqShelf(sr, f, juce::jlimit(0.3, 4.0, (double) q[2]), gf, true);
+        else                cb[b] = orvdsp::bqPeakMatched(sr, f, juce::jmax(0.05, (double) q[2]), gf);
     }
     for (int c = 0; c < 2; ++c)
     {
-        *hpf[c].coefficients = *cHpf;
-        for (int k = 0; k < 3; ++k) *hpfX[c][k].coefficients = *cHpfX[k];
-        *lpf[c].coefficients = *cLpf;
-        for (int k = 0; k < 3; ++k) *lpfX[c][k].coefficients = *cLpfX[k];
-        for (int b = 0; b < 8; ++b) *bandF[c][b].coefficients = *cb[b];
+        put(hpf[c], cHpf);
+        for (int k = 0; k < 3; ++k) put(hpfX[c][k], cHpfX[k]);
+        put(lpf[c], cLpf);
+        for (int k = 0; k < 3; ++k) put(lpfX[c][k], cLpfX[k]);
+        for (int b = 0; b < 8; ++b) put(bandF[c][b], cb[b]);
     }
 }
 
@@ -1228,6 +1279,7 @@ void OhRightVoxAudioProcessor::processBlock(juce::AudioBuffer<float>& buffer, ju
             case M_EQ:
             {
                 // EQ
+                if (eqMoving && --eqCountdown <= 0) { eqCountdown = 16; stepEqSmooth(16); }
                 if (soloIdx >= 0)
                     for (int c = 0; c < numCh; ++c) eqSoloBuf[c][(size_t) n] = soloF[c].processSample(s[c]);
                 for (int c = 0; c < numCh; ++c)

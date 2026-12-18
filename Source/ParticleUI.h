@@ -362,6 +362,70 @@ namespace pui
     };
 
     //==============================================================================
+    // De-esser: anillo de reducción alrededor de la perilla THRESHOLD. Se enciende con cada ese.
+    class DsRing : public juce::Component
+    {
+    public:
+        DsRing() { setInterceptsMouseClicks (false, false); }
+        float cx = 0, cy = 0, radius = 100;   // centro y radio en coordenadas propias
+        float maxDb = 12.0f;
+        void setDb (float db)
+        {
+            db = juce::jmax (0.0f, db);
+            value = db > value ? db : value + 0.22f * (db - value);   // sube al instante, baja suave
+            peakHold = value >= peakHold ? (holdFrames = 30, value) : (--holdFrames > 0 ? peakHold : peakHold * 0.92f);
+            repaint();
+        }
+        void paint (juce::Graphics& g) override
+        {
+            const float s0 = juce::degreesToRadians (-225.0f), s1 = juce::degreesToRadians (45.0f);
+            const float hp = juce::MathConstants<float>::halfPi;
+            auto arcTo = [&] (float a, float b, float r) { juce::Path p; p.addCentredArc (cx, cy, r, r, 0.0f, a + hp, b + hp, true); return p; };
+            const float th = juce::jmax (6.0f, radius * 0.055f);
+            g.setColour (white (0.07f));
+            g.strokePath (arcTo (s0, s1, radius), juce::PathStrokeType (th, juce::PathStrokeType::curved, juce::PathStrokeType::rounded));
+            for (float d : { 3.0f, 6.0f, 9.0f, 12.0f })   // marcas de 3 en 3 dB
+            {
+                const float a = s0 + (s1 - s0) * juce::jmin (1.0f, d / maxDb);
+                const float ca = std::cos (a), sa = std::sin (a);
+                g.setColour (white (0.35f));
+                g.drawLine (cx + (radius + th * 0.9f) * ca, cy + (radius + th * 0.9f) * sa, cx + (radius + th * 1.6f) * ca, cy + (radius + th * 1.6f) * sa, 1.0f);
+                text (g, juce::String ((int) d), cx + (radius + th * 2.9f) * ca, cy + (radius + th * 2.9f) * sa + 3.0f, 9.0f, 0.45f, juce::Justification::centred, false, 30.0f);
+            }
+            const float fr = juce::jlimit (0.0f, 1.0f, value / maxDb);
+            const auto red = juce::Colour (0xffd9534f);
+            auto col = [&] (float f) { return f < 0.5f ? kGold : kGold.interpolatedWith (red, juce::jmin (1.0f, (f - 0.5f) * 2.0f)); };
+            if (fr > 0.002f)
+            {
+                const float av = s0 + (s1 - s0) * fr;
+                const auto c = col (fr);
+                g.setColour (c.withAlpha (0.18f));
+                g.strokePath (arcTo (s0, av, radius), juce::PathStrokeType (th * 2.4f, juce::PathStrokeType::curved, juce::PathStrokeType::rounded));
+                g.setColour (c);
+                g.strokePath (arcTo (s0, av, radius), juce::PathStrokeType (th, juce::PathStrokeType::curved, juce::PathStrokeType::rounded));
+                Rng rng ((uint32_t) (frame++ * 2654435761u));
+                const int cnt = (int) (260.0f * fr);
+                for (int i = 0; i < cnt; ++i)   // polvo de partículas sobre lo encendido
+                {
+                    const float a = s0 + (av - s0) * rng.next(), rr = radius + rng.gauss() * th * 0.9f;
+                    g.setColour (c.withAlpha (0.12f + 0.45f * rng.next())); g.fillRect (cx + rr * std::cos (a), cy + rr * std::sin (a), 1.2f, 1.2f);
+                }
+            }
+            if (peakHold > 0.05f)
+            {
+                const float a = s0 + (s1 - s0) * juce::jlimit (0.0f, 1.0f, peakHold / maxDb);
+                g.setColour (col (peakHold / maxDb));
+                g.drawLine (cx + (radius - th) * std::cos (a), cy + (radius - th) * std::sin (a), cx + (radius + th) * std::cos (a), cy + (radius + th) * std::sin (a), 2.0f);
+            }
+            const float ty = cy + radius * 0.71f;
+            text (g, juce::String (juce::CharPointer_UTF8 ("REDUCCIÓN")), cx, ty, 9.0f, 0.5f, juce::Justification::centred, true, 120.0f);
+            text (g, (value >= 0.05f ? "-" : "") + juce::String (value, 1) + " dB", cx, ty + 15.0f, 12.0f, value >= 0.05f ? 1.0f : 0.5f, juce::Justification::centred, true, 120.0f);
+        }
+    private:
+        float value = 0.0f, peakHold = 0.0f; int holdFrames = 0; uint32_t frame = 1;
+    };
+
+    //==============================================================================
     // Anillo reactivo a la voz: centro negro casi fijo, las partículas blancas respiran con cada banda.
     class Ring : public juce::Component
     {

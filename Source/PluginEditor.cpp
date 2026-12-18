@@ -229,25 +229,25 @@ void ModulePage::build (int id)
         case P::M_DEESS:
         {
             title = "DE-ESSER"; sub = juce::String (juce::CharPointer_UTF8 ("DETECCIÓN DE SIBILANCIA · VOZ"));
-            {   // luces tipo SSL: cada LED es un escalón de reducción
-                auto led = std::make_unique<pui::LedGr>();
-                led->title = juce::String (juce::CharPointer_UTF8 ("REDUCCIÓN DE ESES  dB"));
-                led->steps = { 1, 2, 3, 4, 5, 6, 8, 10, 12 };
-                led->setBounds (40, 80, 560, 120);
-                addAndMakeVisible (*led);
-                auto* lp = led.get();
-                extraMeters = [lp, src = takeGr (proc.grDeess)] { lp->setDb (src()); };
-                comps.push_back (std::move (led));
+            {   // anillo de reducción alrededor del THRESHOLD: se enciende con cada ese
+                auto ring = std::make_unique<pui::DsRing>();
+                ring->setBounds (40, 125, 340, 340);
+                ring->cx = 170.0f; ring->cy = 170.0f; ring->radius = 130.0f;
+                addAndMakeVisible (*ring);
+                auto* rp = ring.get();
+                extraMeters = [rp, src = takeGr (proc.grDeess)] { rp->setDb (src()); };
+                comps.push_back (std::move (ring));
             }
-            knob ("deessThr", "THRESHOLD", { "-48", "", "", "", "0" }, 60, 280, 200, 220);
-            knob ("deessDet", "DETECTION", pct, 270, 290, 170, 190);
-            knob ("deessRange", "RANGE", { "2", "", "", "", "24" }, 450, 290, 170, 190);
-            knob ("deessMode", "MODE", { "WIDE", "", "", "", "SPLIT" }, 640, 290, 170, 190);
-            knob ("deessBoxy", "CAJA", pct, 630, 60, 120, 150);
-            knob ("deessHarsh", "FILO", pct, 760, 60, 120, 150);
+            auto& thr = knob ("deessThr", "THRESHOLD", { "-48", "", "", "", "0" }, 82, 173, 256, 278);
+            thr.radiusScale = 0.92f;
+            knob ("deessDet", "DETECTION", pct, 410, 265, 160, 190);
+            knob ("deessRange", "RANGE", { "2", "", "", "", "24" }, 570, 265, 160, 190);
+            knob ("deessMode", "MODE", { "WIDE", "", "", "", "SPLIT" }, 730, 265, 160, 190);
+            knob ("deessBoxy", "CAJA", pct, 440, 55, 130, 150);
+            knob ("deessHarsh", "FILO", pct, 590, 55, 130, 150);
             {
                 auto b = std::make_unique<pui::PButton> ("ESCUCHAR ESES");
-                b->setBounds (650, 228, 250, 28);
+                b->setBounds (735, 115, 150, 28);
                 b->setToggleState (proc.deessListen.load(), juce::dontSendNotification);
                 b->onClick = [this, bp = b.get()] { proc.deessListen = bp->getToggleState(); };
                 addAndMakeVisible (*b); comps.push_back (std::move (b));

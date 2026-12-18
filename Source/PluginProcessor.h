@@ -174,6 +174,59 @@ namespace orvdsp
         return new C ((float) b0, (float) b1, (float) b2, 1.0f, (float) a1, (float) a2);
     }
 
+    // ---- coeficientes del EQ en double, sin reservar memoria (para moverlos suave mientras suena) ----
+    // orden: b0, b1, b2, a1, a2 (a0 = 1), como los guarda JUCE
+    struct Bq5 { double k[5] { 1.0, 0.0, 0.0, 0.0, 0.0 }; };
+    inline Bq5 bqNorm (double b0, double b1, double b2, double a0, double a1, double a2)
+    {
+        Bq5 r; const double ia = 1.0 / a0; r.k[0] = b0 * ia; r.k[1] = b1 * ia; r.k[2] = b2 * ia; r.k[3] = a1 * ia; r.k[4] = a2 * ia;
+        for (double x : r.k) if (! std::isfinite (x)) return Bq5 {};
+        return r;
+    }
+    inline Bq5 bqHighPass (double sr, double f, double Q)
+    {
+        const double n = std::tan (3.141592653589793 * f / sr), nSq = n * n, iq = 1.0 / Q, c1 = 1.0 / (1.0 + iq * n + nSq);
+        return bqNorm (c1, -2.0 * c1, c1, 1.0, c1 * 2.0 * (nSq - 1.0), c1 * (1.0 - iq * n + nSq));
+    }
+    inline Bq5 bqLowPass (double sr, double f, double Q)
+    {
+        const double n = 1.0 / std::tan (3.141592653589793 * f / sr), nSq = n * n, iq = 1.0 / Q, c1 = 1.0 / (1.0 + iq * n + nSq);
+        return bqNorm (c1, 2.0 * c1, c1, 1.0, c1 * 2.0 * (1.0 - nSq), c1 * (1.0 - iq * n + nSq));
+    }
+    inline Bq5 bqShelf (double sr, double f, double Q, double gainFactor, bool high)
+    {
+        const double A = std::sqrt (std::max (0.0, gainFactor)), am = A - 1.0, ap = A + 1.0;
+        const double w = 6.283185307179586 * f / sr, cw = std::cos (w), beta = std::sin (w) * std::sqrt (A) / Q, amc = am * cw;
+        if (! high) return bqNorm (A * (ap - amc + beta), A * 2.0 * (am - ap * cw), A * (ap - amc - beta), ap + amc + beta, -2.0 * (am + ap * cw), ap + amc - beta);
+        return bqNorm (A * (ap + amc + beta), A * -2.0 * (am + ap * cw), A * (ap + amc - beta), ap - amc + beta, 2.0 * (am - ap * cw), ap - amc - beta);
+    }
+    inline Bq5 bqPeakRbj (double sr, double f, double Q, double gainFactor)
+    {
+        const double A = std::sqrt (std::max (0.0, gainFactor)), w = 6.283185307179586 * f / sr, al = std::sin (w) / (2.0 * Q), c2 = -2.0 * std::cos (w);
+        return bqNorm (1.0 + al * A, c2, 1.0 - al * A, 1.0 + al / A, c2, 1.0 - al / A);
+    }
+    // campana "matched" (Vicanek) en double: misma curva que la analógica hasta arriba
+    inline Bq5 bqPeakMatched (double sr, double freq, double Q, double G)
+    {
+        const double f0 = std::min (freq, 0.45 * sr), A = std::sqrt (G);
+        if (std::abs (G - 1.0) < 1.0e-6 || Q <= 0.0) return Bq5 {};
+        const double w0 = 6.283185307179586 * f0 / sr, zeta = 1.0 / (2.0 * A * Q);
+        const double a1 = zeta <= 1.0 ? -2.0 * std::exp (-zeta * w0) * std::cos (std::sqrt (1.0 - zeta * zeta) * w0)
+                                      : -2.0 * std::exp (-zeta * w0) * std::cosh (std::sqrt (zeta * zeta - 1.0) * w0);
+        const double a2 = std::exp (-2.0 * zeta * w0);
+        const double A0 = (1.0 + a1 + a2) * (1.0 + a1 + a2), A1 = (1.0 - a1 + a2) * (1.0 - a1 + a2), A2 = -4.0 * a2;
+        const double s2 = std::sin (w0 * 0.5) * std::sin (w0 * 0.5), p0 = 1.0 - s2, p1 = s2, p2 = 4.0 * p0 * p1;
+        const double R1 = (A0 * p0 + A1 * p1 + A2 * p2) * G * G, R2 = (-A0 + A1 + 4.0 * (p0 - p1) * A2) * G * G;
+        const double B0 = A0, B2 = (R1 - R2 * p1 - B0) / (4.0 * p1 * p1), B1 = R2 + B0 + 4.0 * (p1 - p0) * B2;
+        if (B0 < 0.0 || B1 < 0.0) return bqPeakRbj (sr, f0, Q, G);
+        const double W = 0.5 * (std::sqrt (B0) + std::sqrt (B1)), disc = W * W + B2;
+        if (disc < 0.0) return bqPeakRbj (sr, f0, Q, G);
+        const double b0 = 0.5 * (W + std::sqrt (disc)), b1 = 0.5 * (std::sqrt (B0) - std::sqrt (B1)), b2 = -B2 / (4.0 * b0);
+        if (! std::isfinite (b0) || ! std::isfinite (b1) || ! std::isfinite (b2) || ! std::isfinite (a1) || ! std::isfinite (a2) || b0 == 0.0)
+            return bqPeakRbj (sr, f0, Q, G);
+        return bqNorm (b0, b1, b2, 1.0, a1, a2);
+    }
+
     // tanh con anti-aliasing (ADAA de 1er orden): suena suave, sin latencia y casi sin costo de CPU
 
     // Sobremuestreo x2 local para saturadores (modo HQ): evalúa la curva al doble de velocidad y filtra.
@@ -771,6 +824,8 @@ private:
     float resoCache[2] = { -1.0f, -1.0f };
 
     void updateEq(const float (&v)[44]);
+    void applyEqCoeffs(const float* v, bool rebuild);
+    void stepEqSmooth(int n);
     void updatePultec(const orvdsp::PultecSettings&);
     void updateVt(const float (&v)[11]);
 
@@ -793,6 +848,8 @@ private:
     Filter lpfX[2][3];
     int lpfStages = 1;
     float eqCache[44] = {};
+    float eqTgt[44] = {}, eqSm[44] = {};   // EQ: valores pedidos y valores suavizados (las perillas se mueven sin clics)
+    bool eqMoving = false; int eqCountdown = 0;
     Filter hpfX[2][3];   // etapas extra del corte de graves (24 y 48 dB/oct)
     int hpfStages = 1;
     float laMs = 0.0f, laSlow = 0.0f, laMem = 0.0f, laHp[2] = {};
