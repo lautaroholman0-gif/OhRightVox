@@ -489,9 +489,10 @@ namespace orvdsp
               b0 = (float) ((hp ? (1 + cw) : (1 - cw)) / 2 / a0); b1 = (float) ((hp ? -(1 + cw) : (1 - cw)) / a0); b2 = b0;
               a1 = (float) (-2 * cw / a0); a2 = (float) ((1 - al) / a0); } };
         BQ sh[2], ll[2], xl, tl;
+        float shC[4] {}, sz[2][2][2] {};   // estantes dinámicos: coseno/seno de cada uno y estado por canal
         float env = 0.0f, lenv = 0.0f, gr = 0.0f, thr = -24.0f, R = 12.0f, m = 1.0f, tilt = 0.1f, detOff = 0.0f, aE = 0.01f, aA = 0.1f, aR = 0.001f;
         bool active = true;
-        void reset() { env = lenv = gr = 0.0f; for (auto* b : { &sh[0], &sh[1], &ll[0], &ll[1], &xl, &tl }) b->reset(); }
+        void reset() { env = lenv = gr = 0.0f; for (auto* b : { &sh[0], &sh[1], &ll[0], &ll[1], &xl, &tl }) b->reset(); for (auto& a : sz) for (auto& b : a) b[0] = b[1] = 0.0f; }
         void setup (float thrDb, float range, float det, float mode, double sr)
         {
             thr = thrDb; R = juce::jmax (0.1f, range);
@@ -502,6 +503,11 @@ namespace orvdsp
             sh[0].set (true, fd, 0.5412, sr); sh[1].set (true, fd, 1.3066, sr);
             ll[0].set (false, 2217.5, 0.5412, sr); ll[1].set (false, 2217.5, 1.3066, sr);
             xl.set (false, fd * 0.2205, 0.7071, sr); tl.set (false, 10000.0, 0.7071, sr);
+            // v0.9.8: la reducción es un estante agudo dinámico que arranca cerca de donde se detectan las eses
+            // (antes bajaba casi todo desde ~1 kHz y la voz entera "se hundía" en cada ese)
+            const double wS = 6.283185307 * juce::jmin (fd * 0.75, 0.45 * sr) / sr, wT = 6.283185307 * juce::jmin (9000.0, 0.45 * sr) / sr;
+            shC[0] = (float) std::cos (wS); shC[1] = (float) (std::sin (wS) / 0.7071);
+            shC[2] = (float) std::cos (wT); shC[3] = (float) (std::sin (wT) / 0.7071);
             m = mode <= 50.0f ? 1.5329f + (1.0f - 1.5329f) * (mode / 50.0f) : 1.0f + (0.5073f - 1.0f) * ((mode - 50.0f) / 50.0f);
             tilt = mode <= 50.0f ? 0.1095f * (mode / 50.0f) : 0.1095f + (0.2767f - 0.1095f) * ((mode - 50.0f) / 50.0f);
             auto co = [sr] (double ms) { return (float) (1.0 - std::exp (-1.0 / (ms * 1.0e-3 * sr))); };
@@ -530,11 +536,26 @@ namespace orvdsp
                 tgt = wsib * R * u / std::pow (1.0f + std::pow (u, 0.3888f), 1.0f / 0.3888f);
             }
             gr += (tgt > gr ? aA : aR) * (tgt - gr);
-            const float g1 = juce::Decibels::decibelsToGain (-gr * m * (1.0f - tilt));
-            const float g2 = juce::Decibels::decibelsToGain (-gr * m * (1.0f + tilt));
+            juce::ignoreUnused (h1, h2);
+            const float d1 = -gr * m * (1.0f - tilt), d2 = -gr * m * 2.0f * tilt;
+            // coeficientes del estante agudo (RBJ) con la ganancia del momento; la frecuencia está fija
+            auto shelf = [] (float dB, float cw, float sq, float* k)
+            {
+                const float A = std::pow (10.0f, dB / 40.0f), am = A - 1.0f, ap = A + 1.0f, beta = std::sqrt (A) * sq, amc = am * cw;
+                const float a0 = ap - amc + beta, ia = 1.0f / a0;
+                k[0] = A * (ap + amc + beta) * ia; k[1] = -2.0f * A * (am + ap * cw) * ia; k[2] = A * (ap + amc - beta) * ia;
+                k[3] = 2.0f * (am - ap * cw) * ia; k[4] = (ap - amc - beta) * ia;
+            };
+            float k1[5], k2[5];
+            const bool on1 = d1 < -0.001f, on2 = d2 < -0.001f;
+            if (on1) shelf (d1, shC[0], shC[1], k1);
+            if (on2) shelf (d2, shC[2], shC[3], k2);
             for (int c = 0; c < numCh; ++c)
             {
-                const float out = s[c] - (1.0f - g1) * h1[c] - (g1 - g2) * h2[c];
+                float out = s[c];
+                auto run = [&out] (const float* k, float* z) { const float y = k[0] * out + z[0]; z[0] = k[1] * out - k[3] * y + z[1]; z[1] = k[2] * out - k[4] * y; out = y; };
+                if (on1) run (k1, sz[c][0]); else { const float y = out + sz[c][0][0]; sz[c][0][0] = sz[c][0][1]; sz[c][0][1] = 0.0f; out = y; }
+                if (on2) run (k2, sz[c][1]); else { const float y = out + sz[c][1][0]; sz[c][1][0] = sz[c][1][1]; sz[c][1][1] = 0.0f; out = y; }
                 if (removed != nullptr) removed[c] = s[c] - out;
                 s[c] = out;
             }
