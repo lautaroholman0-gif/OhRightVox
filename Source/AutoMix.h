@@ -248,7 +248,7 @@ inline Result run(const std::vector<float>& cap, double sr, float currentInGain,
         const float fq = juce::jlimit(5000.0f, 8500.0f, res.before.sibFreq);
         setP(p, "deessOn", 1.0f); setP(p, "deessAmount", amount); setP(p, "deessFreq", fq);
         // v0.9.2: de-esser estilo Sibilance (mismo criterio que la conversión de sesiones viejas)
-        setP(p, "deessThr", juce::jlimit(-48.0f, 0.0f, 84.744f - 0.20972f * amount - 13.5075f * std::log(fq)));
+        setP(p, "deessThr", juce::jlimit(-72.0f, 0.0f, 84.744f - 0.20972f * amount - 13.5075f * std::log(fq)));
         setP(p, "deessDet", juce::jlimit(0.0f, 100.0f, 100.0f - 50.0f * std::log(0.74f * fq / 2488.35f) / std::log(4801.32f / 2488.35f)));
         setP(p, "deessMode", 50.0f);
     }

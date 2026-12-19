@@ -241,7 +241,7 @@ void ModulePage::build (int id)
                 extraMeters = [rp, src = takeGr (proc.grDeess)] { rp->setDb (src()); };
                 comps.push_back (std::move (ring));
             }
-            auto& thr = knob ("deessThr", "THRESHOLD", { "-48", "", "", "", "0" }, 82, 173, 256, 278);
+            auto& thr = knob ("deessThr", "THRESHOLD", { "-72", "", "", "", "0" }, 82, 173, 256, 278);
             thr.radiusScale = 0.92f;
             knob ("deessDet", "DETECTION", pct, 410, 265, 160, 190);
             knob ("deessRange", "RANGE", { "2", "", "", "", "24" }, 570, 265, 160, 190);

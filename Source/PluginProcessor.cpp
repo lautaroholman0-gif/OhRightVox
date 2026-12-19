@@ -186,7 +186,7 @@ void OhRightVoxAudioProcessor::applyFullState(juce::ValueTree vt)
             const double a = am.isValid() ? (double) am.getProperty ("value") : 30.0;
             const double f = fq.isValid() ? (double) fq.getProperty ("value") : 6500.0;
             const bool wide = wd.isValid() && (double) wd.getProperty ("value") > 0.5;
-            const double thr = juce::jlimit (-48.0, 0.0, 84.744 - 0.20972 * a - 13.5075 * std::log (f));
+            const double thr = juce::jlimit (-72.0, 0.0, 84.744 - 0.20972 * a - 13.5075 * std::log (f));
             const double det = juce::jlimit (0.0, 100.0, 100.0 - 50.0 * std::log (0.74 * f / 2488.35) / std::log (4801.32 / 2488.35));
             juce::String pre;   // los motores copia usan un prefijo en los ids
             if (am.isValid()) pre = am.getProperty ("id").toString().upToLastOccurrenceOf ("deessAmount", false, false);
@@ -361,7 +361,7 @@ juce::AudioProcessorValueTreeState::ParameterLayout OhRightVoxAudioProcessor::cr
     layout.add(std::make_unique<APF>("deessFreq", "De-esser Frequency", logRange(2000.0f, 12000.0f), 6500.0f));
     // v0.9.2: de-esser estilo Sibilance (THRESHOLD en dB, DETECTION, MODE). deessAmount/deessFreq/deessWide quedan
     // solo para abrir sesiones viejas (se convierten en applyFullState).
-    layout.add(std::make_unique<APF>("deessThr", "De-esser Threshold", juce::NormalisableRange<float>(-48.0f, 0.0f, 0.1f), -24.0f));
+    layout.add(std::make_unique<APF>("deessThr", "De-esser Threshold", juce::NormalisableRange<float>(-72.0f, 0.0f, 0.1f), -24.0f));
     layout.add(std::make_unique<APF>("deessDet", "De-esser Detection", juce::NormalisableRange<float>(0.0f, 100.0f, 0.1f), 50.0f));
     layout.add(std::make_unique<APF>("deessMode", "De-esser Mode", juce::NormalisableRange<float>(0.0f, 100.0f, 0.1f), 50.0f));
     layout.add(std::make_unique<APF>("deessBoxy", "De-esser Boxy", juce::NormalisableRange<float>(0.0f, 100.0f, 0.1f), 0.0f));
