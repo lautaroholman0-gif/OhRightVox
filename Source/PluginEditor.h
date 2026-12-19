@@ -104,9 +104,9 @@ private:
     std::unique_ptr<juce::Component> matchPage;   // MI VOZ
     int currentPage = -1;
 
-    pui::PButton talk { juce::String (juce::CharPointer_UTF8 ("[ ● HABLAR ]")) }, bypassBtn { "BYPASS" };
+    pui::PButton talk { juce::String (juce::CharPointer_UTF8 ("[ ● HABLAR ]")) }, bypassBtn { "BYPASS" }, matchLvlBtn { "IGUALAR NIVEL" };
     juce::TextEditor cmd;
-    std::unique_ptr<juce::AudioProcessorValueTreeState::ButtonAttachment> bypassAtt;
+    std::unique_ptr<juce::AudioProcessorValueTreeState::ButtonAttachment> bypassAtt, matchLvlAtt;
     juce::Rectangle<int> presetArea, prevArea, nextArea, logoArea, abArea[2], myVoiceArea, bigVoiceArea;
 
     juce::String reply, heard;

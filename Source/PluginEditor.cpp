@@ -468,7 +468,22 @@ void ModulePage::selectEqNode (int i)
     };
     mk (nd.freq, juce::String (orv::EqGraph::isBand (i) ? "PUNTO " : "") + nd.name + juce::String (juce::CharPointer_UTF8 (" · FREQ")), { "20", "", "", "", "20k" }, 30);
     if (nd.gain) mk (nd.gain, "GAIN", { "-12", "", "", "", "0", "", "", "", "+12" }, 190);
-    if (nd.q) mk (nd.q, "Q", { ".3", "", "", "", "10" }, 350);
+    if (nd.q)
+    {
+        mk (nd.q, "Q", { ".3", "", "", "", "10" }, 350);
+        // el número se muestra en la escala de los EQ de referencia (Q 1 = campana de ancho 0,71 analógico); el sonido no cambia
+        if (auto* prm = proc.parameters.getParameter (nd.q))
+        {
+            auto* tp = nd.type != nullptr ? proc.parameters.getParameter (nd.type) : nullptr;
+            static_cast<pui::PKnob*> (eqComps.back().get())->valueText = [prm, tp] (double)
+            {
+                const float q = prm->convertFrom0to1 (prm->getValue());
+                const int t = tp != nullptr ? juce::roundToInt (tp->convertFrom0to1 (tp->getValue())) : 0;
+                const float shown = t == 0 ? q * 1.41421f : std::pow (q / 0.70711f, 2.17f);
+                return juce::String (shown, shown >= 10.0f ? 1 : 2);
+            };
+        }
+    }
     if (nd.on)
     {
         auto b = std::make_unique<pui::PButton> ("ENCENDIDO");
@@ -741,6 +756,9 @@ OhRightVoxAudioProcessorEditor::OhRightVoxAudioProcessorEditor (OhRightVoxAudioP
 
     addAndMakeVisible (bypassBtn);
     bypassAtt = std::make_unique<juce::AudioProcessorValueTreeState::ButtonAttachment> (proc.parameters, "bypass", bypassBtn);
+    addAndMakeVisible (matchLvlBtn);
+    matchLvlBtn.setTooltip (juce::String (juce::CharPointer_UTF8 ("Iguala el volumen procesado al de la voz original: al comparar escuchás el sonido, no \"más fuerte\"")));
+    matchLvlAtt = std::make_unique<juce::AudioProcessorValueTreeState::ButtonAttachment> (proc.parameters, "lvlMatch", matchLvlBtn);
 
     openPage (-1);
     startTimerHz (30);
@@ -789,6 +807,7 @@ void OhRightVoxAudioProcessorEditor::resized()
     talk.setBounds (44, 712, 120, 26);
     cmd.setBounds (176, 712, 420, 26);
     bypassBtn.setBounds (W - 44 - 90, 712, 90, 26);
+    matchLvlBtn.setBounds (W - 44 - 90 - 10 - 130, 712, 130, 26);
     logoArea = { 40, 24, 220, 56 };
     presetArea = { W / 2 - 160, 30, 320, 26 };
     prevArea = { W / 2 - 190, 30, 30, 26 };
@@ -799,7 +818,7 @@ void OhRightVoxAudioProcessorEditor::resized()
     bigVoiceArea = currentPage == -1 ? juce::Rectangle<int> { W / 2 - 110, 662, 220, 42 } : juce::Rectangle<int>();
     // todo lo de adentro se escala igual (la esquina para achicar queda afuera de la escala)
     const auto tf = juce::AffineTransform::scale (uiScale);
-    for (auto* c : { (juce::Component*) &list, (juce::Component*) &ring, (juce::Component*) &talk, (juce::Component*) &cmd, (juce::Component*) &bypassBtn })
+    for (auto* c : { (juce::Component*) &list, (juce::Component*) &ring, (juce::Component*) &talk, (juce::Component*) &cmd, (juce::Component*) &bypassBtn, (juce::Component*) &matchLvlBtn })
         c->setTransform (tf);
     if (page) page->setTransform (tf);
     if (matchPage) matchPage->setTransform (tf);

@@ -673,6 +673,7 @@ namespace orvdsp
 class OhRightVoxAudioProcessor : public juce::AudioProcessor
 {
 public:
+    std::atomic<float> lvlMatchDb { 0.0f };   // compensación actual de IGUALAR NIVEL (para mostrarla)
     explicit OhRightVoxAudioProcessor(bool isCopyEngine = false);
     ~OhRightVoxAudioProcessor() override = default;
 
@@ -797,6 +798,7 @@ private:
     bool chainOnly = false; int coChain[16] = {}; int coLen = 0;
     juce::AudioBuffer<float> stageBuf;
     std::atomic<int> chainLen { 0 };
+    float lmPin = 0.0f, lmPout = 0.0f, lmDb = 0.0f; double lmEi = 0.0, lmEo = 0.0; int lmAcc = 0; bool lmInit = false; float lmT = 0.0f;   // IGUALAR NIVEL
     void syncChainFromState();
 
     using Filter = juce::dsp::IIR::Filter<float>;
@@ -816,6 +818,7 @@ private:
     orvdsp::AdaaTanh adaaVm[2];
     // AIR
     Filter airMidF[2], airHiF[2];
+    Filter airExcLp[2][2]; float airGmS = 0.0f, airGhS = 0.0f;   // AIR: entrada del excitador limitada a < 7 kHz (sin aliasing)
     float airEnvM = 0.0f, airEnvH = 0.0f, airEnvF = 0.0f; Filter airExcF[2];
     orvdsp::AdaaTanh adaaAir[2][2];
     // RESO
