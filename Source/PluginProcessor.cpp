@@ -592,7 +592,11 @@ void OhRightVoxAudioProcessor::prepareToPlay(double sampleRate, int samplesPerBl
     laLen = juce::jmax(1, (int) std::lround(sampleRate * 0.002));
     for (auto& b : laBuf) b.assign((size_t) laLen, 0.0f);
     laPos = 0;
-    setLatencySamples(laLen + orvdsp::Os2::delay * kMaxOs);
+    olLen = juce::jmax(1, (int) std::lround(sampleRate * 0.001));
+    for (auto& b : olBuf) b.assign((size_t) olLen + 1, 0.0f);
+    for (auto& b : olDry) b.assign((size_t) olLen + 1, 0.0f);
+    olMinBuf.assign((size_t) olLen + 1, 1.0f); olBox.assign((size_t) olLen + 1, 1.0f); olBoxSum = (double) (olLen + 1); olPos = 0;
+    setLatencySamples(laLen + orvdsp::Os2::delay * kMaxOs + olLen + 1);
     for (auto& b : compBuf) b.assign(512, 0.0f);
     compW = 0; compCur = compPrev = -1; compX = 1.0f;
     fdn.prepare(sampleRate); fdn.reset(); revDuckEnv = 0.0f; revDuckGain = 1.0f;
@@ -659,7 +663,7 @@ void OhRightVoxAudioProcessor::prepareToPlay(double sampleRate, int samplesPerBl
     for (auto& r : radioHp) r[0] = r[1] = 0.0f; for (auto& r : radioLp) r[0] = r[1] = r[2] = 0.0f; lofiHold[0] = lofiHold[1] = 0.0f; lofiCount = 0;
     delaySize = (int) (sampleRate * 4.1) + 8;   // alcanza para 1/1 a 60 BPM
     for (auto& b : preBuf) b.assign((size_t) ((int) (sampleRate * 0.3) + 8), 0.0f);
-    preWrite = 0; revTypeCache = -1; reverbWasOn = true;
+    preWrite = 0; revTypeCache = -1; revLoCache = revHiCache = -1.0f; reverbWasOn = true;
     for (int c = 0; c < 2; ++c) { wetHp[c].reset(); wetLp[c].reset(); }
     for (auto& b : delayBuf) b.assign((size_t) delaySize, 0.0f);
     delayWrite = 0; fbLp[0] = fbLp[1] = 0.0f; lfoPhase = 0.0f;
@@ -836,13 +840,41 @@ void OhRightVoxAudioProcessor::updatePultec(const orvdsp::PultecSettings& st)
     for (int i = 0; i < 8; ++i)
         if (std::abs(st.v[i] - pultCache[i]) > 1.0e-6f) changed = true;
     if (! changed) return;
+    // frecuencias (selectores): cambian al instante; perillas (boost/atten/ancho): rampa de ~25 ms sin clics
+    const bool first = pultCache[0] <= 0.0f;
+    bool jump = first;
+    for (int i : { 0, 3, 6 }) if (std::abs(st.v[i] - pultCache[i]) > 1.0e-6f) jump = true;
     for (int i = 0; i < 8; ++i) pultCache[i] = st.v[i];
+    pultTgt = st;
+    if (jump)
+    {
+        for (int i : { 0, 3, 6 }) pultSm.v[i] = st.v[i];
+        if (first) pultSm = st;
+    }
+    pultMoving = true; pultCountdown = 0;
+    if (first) stepPultSmooth(16);
+}
 
-    orvdsp::C::Ptr c[orvdsp::kPultBands];
-    orvdsp::pultecCoeffs(currentSampleRate, st, c);
+void OhRightVoxAudioProcessor::stepPultSmooth(int n)
+{
+    const float a = 1.0f - std::exp(-(float) n / (0.025f * (float) currentSampleRate));
+    bool done = true;
+    for (int i = 0; i < 8; ++i)
+    {
+        const float d = pultTgt.v[i] - pultSm.v[i];
+        if (std::abs(d) < 1.0e-3f) pultSm.v[i] = pultTgt.v[i]; else { pultSm.v[i] += a * d; done = false; }
+    }
+    if (done) pultMoving = false;
+    orvdsp::Bq5 q[orvdsp::kPultBands];
+    orvdsp::pultecRaw(currentSampleRate, pultSm, q);
     for (int b = 0; b < orvdsp::kPultBands; ++b)
         for (int ch = 0; ch < 2; ++ch)
-            *pultF[b][ch].coefficients = *c[b];
+        {
+            auto& f = pultF[b][ch];
+            if (f.coefficients->coefficients.size() != 5)
+                *f.coefficients = orvdsp::C((float) q[b].k[0], (float) q[b].k[1], (float) q[b].k[2], 1.0f, (float) q[b].k[3], (float) q[b].k[4]);
+            else { float* r = f.coefficients->getRawCoefficients(); for (int i = 0; i < 5; ++i) r[i] = (float) q[b].k[i]; }
+        }
 }
 
 void OhRightVoxAudioProcessor::processBlock(juce::AudioBuffer<float>& buffer, juce::MidiBuffer&)
@@ -859,9 +891,13 @@ void OhRightVoxAudioProcessor::processBlock(juce::AudioBuffer<float>& buffer, ju
 
     auto P = [this](const char* id)
     {
-        if (paramParent != nullptr)
-            if (auto* v = paramParent->getRawParameterValue(copyPrefix + id)) return v->load();
-        return parameters.getRawParameterValue(id)->load();
+        // caché por dirección del nombre: buscar el parámetro (y armar el nombre de la copia) solo la primera vez
+        for (int i = 0; i < pCacheN; ++i) if (pCacheId[i] == id) return pCacheV[i]->load();
+        std::atomic<float>* v = nullptr;
+        if (paramParent != nullptr) v = paramParent->getRawParameterValue(copyPrefix + id);
+        if (v == nullptr) v = parameters.getRawParameterValue(id);
+        if (pCacheN < kPCache) { pCacheId[pCacheN] = id; pCacheV[pCacheN] = v; ++pCacheN; }
+        return v->load();
     };
     const float sr = (float) currentSampleRate;
     const float twoPi = juce::MathConstants<float>::twoPi;
@@ -889,7 +925,8 @@ void OhRightVoxAudioProcessor::processBlock(juce::AudioBuffer<float>& buffer, ju
     {
         bool changed = std::abs(matchCache[10] - (float) currentSampleRate) > 0.5f;
         float gv[10];
-        for (int k = 0; k < 10; ++k) { gv[k] = P(("mG" + juce::String(k)).toRawUTF8()); if (std::abs(gv[k] - matchCache[k]) > 1.0e-3f) changed = true; }
+        for (int k = 0; k < 10; ++k) { static const char* const mgIds[10] = { "mG0", "mG1", "mG2", "mG3", "mG4", "mG5", "mG6", "mG7", "mG8", "mG9" };
+                                     gv[k] = P(mgIds[k]); if (std::abs(gv[k] - matchCache[k]) > 1.0e-3f) changed = true; }
         if (changed)
         {
             for (int k = 0; k < 10; ++k)
@@ -1024,6 +1061,7 @@ void OhRightVoxAudioProcessor::processBlock(juce::AudioBuffer<float>& buffer, ju
     // TUBE-5 EQ (después del DENSITY, antes del OPTO)
     const bool vtOn = fadeOn(M_VT, P("vtOn") > 0.5f);
     float vtGainIn = 1.0f; bool vtTubes = true;
+    const float vtInK = 1.0f - std::exp(-1.0f / (0.02f * sr));
     if (vtOn)
     {
         static const float lcF[4] = { 30.0f, 40.0f, 100.0f, 400.0f };
@@ -1176,7 +1214,7 @@ void OhRightVoxAudioProcessor::processBlock(juce::AudioBuffer<float>& buffer, ju
     const float vxMsA = 1.0f - std::exp(-1.0f / (0.1292f * sr));
     const float vxGAtk = 1.0f - std::exp(-1.0f / (0.001f * sr)), vxGRel = 1.0f - std::exp(-1.0f / (0.12f * sr));
     const int vxGHold = (int) (0.05f * sr);
-    const float vxLimRel = 1.0f - std::exp(-1.0f / (0.06f * sr)), vxCeil = dbg(-0.1f);
+    const float vxLimRel = 1.0f - std::exp(-1.0f / (0.06f * sr)), vxCeil = dbg(6.0f);   // solo seguridad: el techo limpio lo pone el limitador de salida con anticipación
     // VARI-MU
     const bool vmOnP = P("vmOn") > 0.5f;
     const float vmInG = dbg((P("vmIn") - 5.0f) * 1.2f);
@@ -1388,6 +1426,7 @@ void OhRightVoxAudioProcessor::processBlock(juce::AudioBuffer<float>& buffer, ju
             {
                 if (pultOn)
                 {
+                    if (pultMoving && --pultCountdown <= 0) { pultCountdown = 16; stepPultSmooth(16); }
                     for (int c = 0; c < numCh; ++c)
                     {
                         float x = s[c];
@@ -1452,7 +1491,8 @@ void OhRightVoxAudioProcessor::processBlock(juce::AudioBuffer<float>& buffer, ju
                         float x = s[c];
                         if (vtTubes)
                         {
-                            x *= vtGainIn;
+                            vtInS += vtInK * (vtGainIn - vtInS);
+                            x *= vtInS;
                             float xd; x = osVt[c].process(x, [](float v) { return (std::tanh(v * 0.3f + 0.04f) - 0.03998f) / (0.3f * 0.9984f); }, xd);   // válvula de entrada: color sutil, no distorsión
                             vtDc[c][0] += vtDcA * (x - vtDc[c][0]); x -= vtDc[c][0];
                         }
@@ -1466,7 +1506,7 @@ void OhRightVoxAudioProcessor::processBlock(juce::AudioBuffer<float>& buffer, ju
                             // válvula de salida: más suave, redondea lo que el EQ levantó (por eso nunca suena áspero)
                             float xd2; x = osVtOut[c].process(x, [](float v) { return (std::tanh(v * 0.2f + 0.03f) - 0.03f) / (0.2f * 0.9991f); }, xd2);
                             vtDc[c][1] += vtDcA * (x - vtDc[c][1]); x -= vtDc[c][1];
-                            x /= vtGainIn;
+                            x /= vtInS;
                         }
                         s[c] = x;
                     }
@@ -1544,7 +1584,8 @@ void OhRightVoxAudioProcessor::processBlock(juce::AudioBuffer<float>& buffer, ju
                     gDb = vxGr; gr = juce::jmax(0.0f, vxMakeDb - vxGr);
                 }
                 else vxGr = 0.0f;
-                const float g = juce::Decibels::decibelsToGain(gDb) * gg * vxGainG;
+                vxGainS += vtInK * (vxGainG - vxGainS);
+                const float g = juce::Decibels::decibelsToGain(gDb) * gg * vxGainS;
                 // limitador: nunca pasa de -0.1 dBFS
                 float opk = 0.0f;
                 for (int c = 0; c < numCh; ++c) { s[c] *= g; opk = juce::jmax(opk, std::abs(s[c])); }
@@ -2064,9 +2105,13 @@ void OhRightVoxAudioProcessor::processBlock(juce::AudioBuffer<float>& buffer, ju
             {
                 const float rLo = P("reverbLow"), rHi = P("reverbHigh");
                 revLoOn = rLo > 24.0f;  revHiOn = rHi < 19500.0f;
+                if (rLo != revLoCache || rHi != revHiCache)   // solo si cambió (no reservar memoria en cada bloque)
+                {
+                revLoCache = rLo; revHiCache = rHi;
                 auto lo = orvdsp::C::makeHighPass(currentSampleRate, juce::jmax(20.0f, rLo), 0.7071f);
                 auto hi = orvdsp::C::makeLowPass(currentSampleRate, juce::jmin(rHi, (float) (0.45 * currentSampleRate)), 0.7071f);
                 for (int c = 0; c < 2; ++c) { *revLo[c].coefficients = *lo; *revHi[c].coefficients = *hi; }
+                }
             }
 
             const float rt60 = reverbSeconds(type, decay);
@@ -2162,22 +2207,6 @@ void OhRightVoxAudioProcessor::processBlock(juce::AudioBuffer<float>& buffer, ju
         outGainSm = og;
     }
 
-    // protección de salida: limitador de picos transparente (techo -0.5 dBFS, estéreo enlazado)
-    // solo actúa en picos sueltos que pasarían 0 dBFS; no cambia el volumen general
-    {
-        const float ceil = 0.944f;                                   // -0.5 dBFS
-        const float relK = std::exp(-1.0f / (0.08f * sr));
-        auto* L = buffer.getWritePointer(0);
-        auto* R = buffer.getNumChannels() > 1 ? buffer.getWritePointer(1) : nullptr;
-        for (int n = 0; n < numSamples; ++n)
-        {
-            float pk = std::abs(L[n]); if (R) pk = juce::jmax(pk, std::abs(R[n]));
-            const float need = pk > ceil ? ceil / pk : 1.0f;
-            outLimG = need < outLimG ? need : juce::jmin(need, 1.0f + relK * (outLimG - 1.0f));
-            L[n] *= outLimG; if (R) R[n] *= outLimG;
-        }
-    }
-
     {   // compensación de latencia (ver kMaxOs): la señal procesada y la seca salen con el mismo retraso total
         const int want = orvdsp::Os2::delay * (kMaxOs - juce::jlimit(0, kMaxOs, nOsBlock));
         if (compCur < 0) { compCur = compPrev = want; compX = 1.0f; }
@@ -2198,6 +2227,40 @@ void OhRightVoxAudioProcessor::processBlock(juce::AudioBuffer<float>& buffer, ju
             }
             compX = juce::jmin(1.0f, compX + kx);
             compW = (compW + 1) & 511;
+        }
+    }
+    // protección de salida (v0.9.10): limitador con 1 ms de anticipación (techo -0.5 dBFS, estéreo enlazado).
+    // Antes bajaba la ganancia de golpe en la misma muestra del pico (eso se escuchaba como saturación);
+    // ahora ve el pico 1 ms antes y baja en rampa, así no distorsiona. La seca se retrasa igual (BYPASS alineado).
+    {
+        const float ceil = 0.944f;
+        const float relK = std::exp(-1.0f / (0.08f * sr));
+        const int L = olLen;
+        auto* Lp = buffer.getWritePointer(0);
+        auto* Rp = numCh > 1 ? buffer.getWritePointer(1) : nullptr;
+        for (int n = 0; n < numSamples; ++n)
+        {
+            float pk = std::abs(Lp[n]); if (Rp) pk = juce::jmax(pk, std::abs(Rp[n]));
+            const float need = pk > ceil ? ceil / pk : 1.0f;
+            outLimG = need < outLimG ? need : juce::jmin(need, 1.0f + relK * (outLimG - 1.0f));
+            olMinBuf[(size_t) olPos] = outLimG;
+            float gmin = 1.0f;
+            for (int k = 0; k <= L; ++k) gmin = juce::jmin(gmin, olMinBuf[(size_t) k]);
+            olBoxSum += gmin - olBox[(size_t) olPos];
+            olBox[(size_t) olPos] = gmin;
+            const float g = juce::jmin(1.0f, (float) (olBoxSum / (double) (L + 1)));
+            for (int c = 0; c < numCh && c < 2; ++c)
+            {
+                float* d = buffer.getWritePointer(c);
+                const float x = d[n];
+                d[n] = olBuf[c][(size_t) olPos] * g;   // la señal de hace L+1 muestras
+                olBuf[c][(size_t) olPos] = x;
+                float* dr = dryBuf.getWritePointer(c);
+                const float xd = dr[n];
+                dr[n] = olDry[c][(size_t) olPos];
+                olDry[c][(size_t) olPos] = xd;
+            }
+            if (++olPos > L) olPos = 0;
         }
     }
     {

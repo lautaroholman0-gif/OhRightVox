@@ -391,7 +391,7 @@ namespace orvdsp
     struct Fet76
     {
         struct Params { float inG = 1.0f, thr = -26.2f, slope = 0.81f, knee = 6.0f, aA = 0.5f, aR = 0.001f, aSlow = 0.0001f,
-                        slowFrac = 0.15f, outG = 1.0f, asym = 0.82f, h2 = 0.006f, tr = 0.02f, lfA = 0.001f, bumpA = 0.0f, bumpG = 0.0f, rip = 0.0f, aBoost = 0.15f; bool all = false; };
+                        slowFrac = 0.15f, outG = 1.0f, asym = 0.82f, h2 = 0.006f, tr = 0.02f, lfA = 0.001f, bumpA = 0.0f, bumpG = 0.0f, rip = 0.0f, aBoost = 0.15f, gs = 0.001f; bool all = false; };
         static Params make (float inKnob, int ratioIdx, float atkMs, float relMs, float outDb, float sr)
         {
             static const float thrs[5]   = { -14.0f, -11.0f, -10.0f, -8.0f, -9.3f };   // umbral interno (mismo nivel de salida que antes)
@@ -423,19 +423,22 @@ namespace orvdsp
             p.bumpA = 1.0f - std::exp (-6.2831853f * 22.0f / sr);
             p.aBoost = 0.15f;
             p.bumpG = 0.3124f;
+            p.gs = 1.0f - std::exp (-1.0f / (0.02f * sr));   // INPUT/OUTPUT suavizados (sin clics al mover la perilla)
             return p;
         }
         float st = 0.0f, stF = 0.0f, stS = 0.0f;      // st = reducción actual (dB) para el medidor
-        float grF = 0.0f, grS = 0.0f, lp[2] {}, bp[2] {}, dc[2] {};
+        float grF = 0.0f, grS = 0.0f, lp[2] {}, bp[2] {}, dc[2] {}, inGs = -1.0f, outGs = -1.0f;
         Os2 os[2];
         float dry[2][32] {}; int dp = 0;
         void reset() { st = stF = stS = grF = grS = 0.0f; for (int c = 0; c < 2; ++c) lp[c] = bp[c] = dc[c] = 0.0f; for (auto& o : os) o = {}; for (auto& d : dry) for (auto& v : d) v = 0.0f; dp = 0; }
         void process (float* s, int numCh, const Params& p, float mix = 1.0f)
         {
             float y[2] = { 0.0f, 0.0f }, rect = 0.0f;
+            if (inGs < 0.0f) { inGs = p.inG; outGs = p.outG; }
+            inGs += p.gs * (p.inG - inGs); outGs += p.gs * (p.outG - outGs);
             for (int c = 0; c < numCh; ++c)
             {
-                y[c] = s[c] * p.inG;
+                y[c] = s[c] * inGs;
                 bp[c] += p.bumpA * (y[c] - bp[c]);            // transformador de entrada: +0.6 dB alrededor de 30 Hz
                 y[c] += p.bumpG * bp[c];
                 rect = juce::jmax (rect, juce::jmax (y[c], -p.asym * y[c]));
@@ -464,7 +467,7 @@ namespace orvdsp
                 float v = os[c].process (u0, [c2] (float u) { return u + c2 * u * u; }, xd);
                 v += -trv * lo * lo * lo * 4.0f;
                 dc[c] += 0.00078f * (v - dc[c]);
-                const float wet = (v - dc[c]) * p.outG;
+                const float wet = (v - dc[c]) * outGs;
                 dry[c][dp] = s[c];
                 const float d = dry[c][(dp + 32 - Os2::delay) % 32];
                 s[c] = mix >= 1.0f ? wet : d * (1.0f - mix) + wet * mix;
@@ -604,9 +607,12 @@ namespace orvdsp
         }
         float gr = 0.0f, g = 1.0f, el = 0.0f, cF = 0.0f, cS = 0.0f, mem = 0.0f, lp[2] {}, dc[2] {};
         Os2 os[2];
+        float mkS = -1.0f;
         void reset() { gr = el = cF = cS = mem = 0.0f; g = 1.0f; for (int c = 0; c < 2; ++c) lp[c] = dc[c] = 0.0f; for (auto& o : os) o = {}; }
         void process (float* s, int numCh, const Params& p)
         {
+            if (mkS < 0.0f) mkS = p.mk;
+            mkS += 0.0005f * (p.mk - mkS);   // GAIN suavizado (~40 ms a 48 kHz)
             float a[2] = { 0.0f, 0.0f }, drv = 0.0f;
             for (int c = 0; c < numCh; ++c)
             {
@@ -629,7 +635,7 @@ namespace orvdsp
             for (int c = 0; c < numCh; ++c)
             {
                 float xd;
-                const float v2 = os[c].process (a[c] * p.mk, [] (float u) { return std::tanh (u * 0.5f) * 2.0f; }, xd);
+                const float v2 = os[c].process (a[c] * mkS, [] (float u) { return std::tanh (u * 0.5f) * 2.0f; }, xd);
                 dc[c] += p.dcA * (v2 - dc[c]);
                 s[c] = v2 - dc[c];
             }
@@ -688,6 +694,26 @@ namespace orvdsp
         out[3] = C::makePeakFilter(sr, juce::jmin(fH * lg(0.9135f, 0.7793f), nyq), lg(0.942f, 0.579f), g(ln(7.05f, 1.90f) * kH));
         out[4] = C::makePeakFilter(sr, juce::jmin(fH * 1.40f, nyq), lg(0.196f, 0.134f), g(ln(12.53f, 9.40f) * kH));
         out[5] = C::makeHighShelf(sr, juce::jmin(s.v[6] * 0.362f, nyq), 0.43f, g(-19.14f * amt(s.v[7])));
+    }
+    inline void pultecRaw(double sr, const PultecSettings& s, Bq5 (&out)[kPultBands])   // igual que pultecCoeffs, sin reservar memoria
+    {
+        auto g = [](float db) { return juce::Decibels::decibelsToGain(db); };
+        const float nyq = (float) (0.45 * sr);
+        auto amt = [](float k) { return std::pow(juce::jmax(0.0f, k) * 0.1f, 0.96f); };   // perilla 0..10 -> 0..1 (casi lineal en dB)
+        auto spread = [](float k) { return std::pow(10.0f / juce::jlimit(1.0f, 10.0f, k), 0.55f); };   // con poca perilla la curva queda más arriba
+        const float fL = s.v[0], kB = s.v[1], kA = s.v[2];
+        const float rB = fL > 80.0f ? 3.38f : 2.40f;
+        out[0] = bqShelf(sr, juce::jmin(fL * rB * spread(kB), nyq), 0.449f + 0.0077f * (10.0f - juce::jmax(kB, 0.0f)), g(16.52f * amt(kB)), false);
+        const float w = juce::jlimit(0.0f, 1.0f, kB * 0.1f);                         // cuánto interactúan los dos circuitos
+        out[1] = bqShelf(sr, juce::jmin(fL * 4.10f * spread(kA), nyq), 0.428f, g(-20.26f * amt(kA) * (1.0f - w)), false);
+        out[2] = bqPeakRbj(sr, juce::jmin(fL * 8.04f, nyq), 0.62f, g(-8.13f * amt(kA) * w));
+        // agudos: el ancho (0 = agudo, 10 = ancho) mezcla las dos curvas medidas
+        const float fH = s.v[3], b = s.v[5] * 0.1f, kH = amt(s.v[4]);
+        auto lg = [b](float a0, float a1) { return a0 * std::pow(a1 / a0, b); };
+        auto ln = [b](float a0, float a1) { return a0 + (a1 - a0) * b; };
+        out[3] = bqPeakRbj(sr, juce::jmin(fH * lg(0.9135f, 0.7793f), nyq), lg(0.942f, 0.579f), g(ln(7.05f, 1.90f) * kH));
+        out[4] = bqPeakRbj(sr, juce::jmin(fH * 1.40f, nyq), lg(0.196f, 0.134f), g(ln(12.53f, 9.40f) * kH));
+        out[5] = bqShelf(sr, juce::jmin(s.v[6] * 0.362f, nyq), 0.43f, g(-19.14f * amt(s.v[7])), true);
     }
 }
 
@@ -833,6 +859,8 @@ private:
     float busCache[10] = {};
     float busEnv = 0.0f, busGr = 0.0f, busGrS = 0.0f;
     float busLp[2] = {};   // BUS-4K: filtro de la cadena lateral
+    static constexpr int kPCache = 400; const char* pCacheId[kPCache] {}; std::atomic<float>* pCacheV[kPCache] {}; int pCacheN = 0;
+    float vtInS = 1.0f, vxGainS = 1.0f, revLoCache = -1.0f, revHiCache = -1.0f;   // ganancias suavizadas (sin clics)
     float vxGr = 0.0f, vxMs = 0.0f, vxDet = -160.0f, vxWinCur = -160.0f, vxWinPrev = -160.0f, vxGateDb = 0.0f, vxLim = 1.0f; int vxGateHold = 0, vxHold = 0;   // VOX-1
     // VARI-MU
     float vmEnv = 0.0f, vmGr = 0.0f, vmGrSlow = 0.0f, vmGrSlow2 = 0.0f;
@@ -949,6 +977,8 @@ private:
 
     // EQ tipo Pultec (al final de la cadena)
     Filter pultF[orvdsp::kPultBands][2];
+    orvdsp::PultecSettings pultTgt, pultSm; bool pultMoving = false; int pultCountdown = 0;
+    void stepPultSmooth(int n);
     float pultCache[8] = {};
 
     // noise gate
@@ -960,6 +990,7 @@ private:
     std::vector<float> delayBuf[2];
     int delaySize = 0, delayWrite = 0;
     float fbLp[2] = { 0.0f, 0.0f };
+    std::vector<float> olBuf[2], olDry[2], olMinBuf, olBox; double olBoxSum = 0.0; int olLen = 48, olPos = 0;
     float outLimG = 1.0f;                 // ganancia del limitador de salida
     float dTimeSm = -1.0f, dTimeSmR = -1.0f, dWetSm = 0.0f, dNormSm = 1.0f, dFbSm = 0.0f;   // valores suavizados del delay (evitan clics)
     float dEq[2][4] = {};                  // filtros de tono del delay (low cut / high cut, 12 dB/oct)
