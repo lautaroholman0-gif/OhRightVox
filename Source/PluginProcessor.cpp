@@ -1169,10 +1169,11 @@ void OhRightVoxAudioProcessor::processBlock(juce::AudioBuffer<float>& buffer, ju
     const float vxT = juce::jmin(0.0f, vxThr);
     const float vxRatio = juce::jmax(1.01f, -0.832f + 0.6342f * -vxT), vxKnee = 39.65f, vxThrC = vxT - 0.752f;
     const float vxMakeDb = 0.9648f * -vxT;
-    const float vxRelD = std::exp(-1.0f / (0.3865f * sr)), vxRelG = std::exp(-1.0f / (0.0572f * sr));
-    const int vxHoldN = (int) (0.01f * sr);
-    const float vxPkK = 0.5f;   // pico de seno = RMS: así el pico atrapa lo que el RMS de 2 ms no llega
-    const float vxMsA = 1.0f - std::exp(-1.0f / (0.002f * sr));
+    // tiempos ajustados con voces reales pasadas por el compresor de referencia (Comp -10/-20/-30) + las señales de prueba:
+    // detector = máx(RMS de ~130 ms, pico) con soltado rápido (~21 ms) y un 6 % de memoria lenta (~1 s)
+    const float vxRelD = std::exp(-1.0f / (0.0206f * sr)), vxRelD2 = std::exp(-1.0f / (1.004f * sr)), vxMix2 = 0.0588f;
+    const float vxPkK = 1.054f;
+    const float vxMsA = 1.0f - std::exp(-1.0f / (0.1292f * sr));
     const float vxGAtk = 1.0f - std::exp(-1.0f / (0.001f * sr)), vxGRel = 1.0f - std::exp(-1.0f / (0.12f * sr));
     const int vxGHold = (int) (0.05f * sr);
     const float vxLimRel = 1.0f - std::exp(-1.0f / (0.06f * sr)), vxCeil = dbg(-0.1f);
@@ -1517,13 +1518,10 @@ void OhRightVoxAudioProcessor::processBlock(juce::AudioBuffer<float>& buffer, ju
                 vxMs += vxMsA * (pk - vxMs);
                 // RMS corto (calibrado como pico de seno) + pico: los transitorios fuertes se atrapan sin agregar latencia
                 const float lv = 10.0f * std::log10(juce::jmax(1.0e-16f, juce::jmax(2.0f * vxMs, pk * vxPkK)));
-                // detector: ataque instantáneo; suelta en ~390 ms (en dB) hacia la envolvente
-                // (máximo de las últimas dos ventanas de 10 ms, así no "baja" entre ciclo y ciclo)
-                vxWinCur = juce::jmax(vxWinCur, lv);
-                if (++vxHold >= vxHoldN) { vxWinPrev = vxWinCur; vxWinCur = -160.0f; vxHold = 0; }
-                const float env = juce::jmax(vxWinPrev, vxWinCur);
-                if (lv >= vxDet) vxDet = lv;
-                else vxDet = env + (vxDet - env) * vxRelD;
+                // detector: ataque instantáneo; suelta rápido (~21 ms, en dB) + una parte lenta (~1 s) que da el "pegado"
+                vxDet = lv >= vxDet ? lv : lv + (vxDet - lv) * vxRelD;
+                vxWinPrev = lv >= vxWinPrev ? lv : lv + (vxWinPrev - lv) * vxRelD2;
+                const float vxD = vxDet + vxMix2 * (vxWinPrev - vxDet);
                 // gate: expansor suave (1:3, hasta -30 dB) con retención, así no corta colas de palabras
                 float gg = 1.0f;
                 if (vxGateThr > -79.5f)
@@ -1539,10 +1537,10 @@ void OhRightVoxAudioProcessor::processBlock(juce::AudioBuffer<float>& buffer, ju
                 float gr = 0.0f, gDb = 0.0f;
                 if (vxT < -0.05f)
                 {
-                    const float over = vxDet - vxThrC, sl = 1.0f - 1.0f / vxRatio;
+                    const float over = vxD - vxThrC, sl = 1.0f - 1.0f / vxRatio;
                     const float red = over > vxKnee * 0.5f ? over * sl : (over > -vxKnee * 0.5f ? sl * (over + vxKnee * 0.5f) * (over + vxKnee * 0.5f) / (2.0f * vxKnee) : 0.0f);
                     const float tgt = vxMakeDb - red;
-                    vxGr = tgt < vxGr ? tgt : tgt + (vxGr - tgt) * vxRelG;   // baja al instante, vuelve suave (~57 ms)
+                    vxGr = tgt;   // la suavidad la da el detector
                     gDb = vxGr; gr = juce::jmax(0.0f, vxMakeDb - vxGr);
                 }
                 else vxGr = 0.0f;
